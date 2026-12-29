@@ -1,0 +1,29 @@
+# Linux PI TOWER（派塔台）· systemd 单元模板
+#
+# 用法：把下面三处 <your-user> / /home/<your-user>/pi-tower 改成你自己的，
+#   sudo cp pi-tower.service /etc/systemd/system/pi-tower.service
+#   sudo systemctl daemon-reload && sudo systemctl enable --now pi-tower
+# 也可以不用 systemd，直接 `node standalone/server.mjs` 前台运行。
+[Unit]
+Description=Linux PI TOWER — 派塔台独立 WebUI（Claude Code / Codex / Pi / OpenCode / Kimi Code / MiniMax Code）
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# 可选：各 CLI 凭据（HUB_SEAT_TOKEN / MINIMAX_API_KEY 等）放这里
+EnvironmentFile=-/home/<your-user>/.config/pi-tower.env
+Environment=PI_TOWER_PORT=3111
+Environment=APIHUB_UPSTREAM=http://127.0.0.1:3115
+Environment=PI_TOWER_CWD=/home/<your-user>
+User=<your-user>
+Group=<your-user>
+WorkingDirectory=/home/<your-user>/pi-tower
+ExecStart=/usr/bin/env node standalone/server.mjs
+Restart=always
+RestartSec=5
+StandardOutput=append:/home/<your-user>/pi-tower/pi-tower.log
+StandardError=append:/home/<your-user>/pi-tower/pi-tower.log
+
+[Install]
+WantedBy=multi-user.target

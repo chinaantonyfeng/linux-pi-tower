@@ -1,0 +1,339 @@
+/**
+ * 派塔台 · 电脑端会话/设置的服务端持久化（所有席位通用）。
+ *
+ * 背景（2026-12-28）：面板的桌面会话原本只写在浏览器 localStorage 里
+ * （`dsh-ai-panel:<cli>`），换浏览器 / 清缓存 / 换访问地址（localStorage 按
+ * origin 隔离）就全丢，模型、权限、思考深度也一起回默认。
+ * 这里在服务端存一份按席位归档的镜像（非飞书共享线程；飞书线程走
+ * feishu-im.js 的 ai-panel-threads.json），页面重新打开时用「本地优先、
+ * 服务端补齐」的方式恢复 —— 本地空白就整份采用服务端，本地有内容就按消息
+ * id「只前进不倒退」合并。
+ *
+ * 数据文件：<feishuHome>/ai-panel-desktop.json
+ */
+import fs from 'node:fs'
+import path from 'node:path'
+import { createHash } from 'node:crypto'
+
+/** 面板上所有有对话存储的席位（与 client.js 的 STORES 对应）。 */
+export const DESKTOP_SEATS = Object.freeze(['claude', 'codex', 'pi', 'opencode', 'kimi', 'mcode'])
+
+const MAX_THREADS = 24
+const MAX_MESSAGES = 200
+const MAX_TEXT = 200000
+const MAX_IMAGES_PER_THREAD = 2_500_000 // 字符预算（base64 dataURL 很长，防止文件失控）
+
+function writeJsonAtomic(file, value) {
+  fs.mkdirSync(path.dirname(file), { recursive: true })
+  const temp = `${file}.${process.pid}.${Date.now()}.tmp`
+  fs.writeFileSync(temp, JSON.stringify(value), 'utf8')
+  try { fs.chmodSync(temp, 0o600) } catch { /* Windows 无 POSIX 位 */ }
+  try {
+    fs.renameSync(temp, file)
+  } catch {
+    try { fs.unlinkSync(file) } catch { /* 不存在 */ }
+    fs.renameSync(temp, file)
+  }
+  try { fs.chmodSync(file, 0o600) } catch { /* Windows */ }
+}
+
+function readJson(file, fallback) {
+  try {
+    if (!fs.existsSync(file)) return fallback
+    const parsed = JSON.parse(fs.readFileSync(file, 'utf8'))
+    return parsed && typeof parsed === 'object' ? parsed : fallback
+  } catch {
+    return fallback
+  }
+}
+
+const clone = (value) => JSON.parse(JSON.stringify(value))
+const clip = (value, limit) => {
+  const text = String(value ?? '')
+  return text.length > limit ? `${text.slice(0, limit)}\n…（已截断 ${text.length - limit} 字符）` : text
+}
+const longer = (a, b) => (String(b ?? '').length >= String(a ?? '').length ? (b ?? '') : (a ?? ''))
+const longerArray = (a, b) => {
+  const left = Array.isArray(a) ? a : []
+  const right = Array.isArray(b) ? b : []
+  return right.length >= left.length ? right : left
+}
+/**
+ * 完全相同的消息只留第一条。
+ * 老版本用例 legacy id（按 index 生成）把同一段答复在多次重传中重复存了十几遍：
+ * 实测 claude 线程 200 条里 126 条是重复，JSON 3.8MB → 去重后 0.29MB。
+ * 不改变顺序、不合并不同内容；只删「角色 / 时间 / 正文 / 思考 / 工具」全等的那几条。
+ */
+function dedupeMessages(messages) {
+  const seen = new Set()
+  const out = []
+  for (const message of (Array.isArray(messages) ? messages : [])) {
+    if (!message || typeof message !== 'object') continue
+    const key = [
+      message.role || '',
+      message.ts || '',
+      String(message.text || '').slice(0, 2000),
+      String(message.thinking || '').slice(0, 2000),
+      JSON.stringify(message.tools || []),
+    ].join('|')
+    if (seen.has(key)) continue
+    seen.add(key)
+    out.push(message)
+  }
+  return out
+}
+
+function legacyMessageId(cli, key, index, message) {
+  const fingerprint = [cli, key, index, message?.role || '', message?.ts || '', String(message?.text ?? '').slice(0, 400)].join('|')
+  return `legacy-${createHash('sha1').update(fingerprint).digest('hex').slice(0, 20)}`
+}
+
+function sanitizeMessage(raw, cli, threadKey, index, imageBudget) {
+  if (!raw || typeof raw !== 'object') return null
+  const role = raw.role === 'assistant' ? 'assistant' : 'user'
+  const text = clip(typeof raw.text === 'string' ? raw.text : '', MAX_TEXT)
+  const id = typeof raw.id === 'string' && raw.id
+    ? raw.id.slice(0, 200)
+    : legacyMessageId(cli, threadKey, index, raw)
+  const stored = {
+    id,
+    role,
+    text,
+    ts: Number(raw.ts) || Date.now(),
+    done: raw.done !== false,
+  }
+  if (raw.origin === 'feishu' || raw.origin === 'desktop') stored.origin = raw.origin
+  if (typeof raw.error === 'string' && raw.error) stored.error = raw.error.slice(0, 2000)
+  if (Array.isArray(raw.tools) && raw.tools.length) stored.tools = raw.tools.slice(-24)
+  if (typeof raw.thinking === 'string' && raw.thinking) stored.thinking = clip(raw.thinking, 8000)
+  if (Array.isArray(raw.artifacts) && raw.artifacts.length) stored.artifacts = raw.artifacts.slice(0, 12)
+  if (Array.isArray(raw.diffs) && raw.diffs.length) stored.diffs = raw.diffs.slice(-24)
+  if (Array.isArray(raw.notices) && raw.notices.length) stored.notices = raw.notices.slice(-12)
+  if (Array.isArray(raw.approvals) && raw.approvals.length) stored.approvals = raw.approvals.slice(-12)
+  if (raw.usage && typeof raw.usage === 'object') stored.usage = raw.usage
+  if (raw.cost != null) stored.cost = raw.cost
+  if (raw.turns != null) stored.turns = raw.turns
+  if (typeof raw.deliveryError === 'string' && raw.deliveryError) stored.deliveryError = raw.deliveryError.slice(0, 2000)
+  if (raw.proactive === true) stored.proactive = true
+  if (raw.startedAt) stored.startedAt = raw.startedAt
+  if (raw.endedAt) stored.endedAt = raw.endedAt
+  if (raw.fromTerminal === true) stored.fromTerminal = true
+  if (Array.isArray(raw.images) && raw.images.length && imageBudget.left > 0) {
+    const kept = []
+    for (const src of raw.images) {
+      if (typeof src !== 'string') continue
+      if (src.length > imageBudget.left) break
+      kept.push(src)
+      imageBudget.left -= src.length
+    }
+    if (kept.length) stored.images = kept
+  }
+  return stored
+}
+
+function sanitizeThread(raw, cli) {
+  if (!raw || typeof raw.key !== 'string' || !raw.key || raw.key.startsWith('im:')) return null
+  const key = raw.key.slice(0, 120)
+  const imageBudget = { left: MAX_IMAGES_PER_THREAD }
+  const messages = dedupeMessages((Array.isArray(raw.messages) ? raw.messages : [])
+    .slice(-MAX_MESSAGES)
+    .map((message, index) => sanitizeMessage(message, cli, key, index, imageBudget))
+    .filter(Boolean))
+  return {
+    key,
+    sessionId: typeof raw.sessionId === 'string' && raw.sessionId ? raw.sessionId : null,
+    title: typeof raw.title === 'string' ? raw.title.slice(0, 300) : '',
+    updatedAt: Number(raw.updatedAt) || Date.now(),
+    messages,
+  }
+}
+
+/**
+ * 同一消息 id 的两份快照「只前进不倒退」。
+ * 两边都在流式（done=false）时以新到的快照为准（流式正文在工具调用后会被搬进
+ * thinking、正文清空，不能拿「更长」规则把口播又塞回正文）；都已结束则字段取更完整。
+ */
+function mergeMessage(existing, incoming) {
+  const exDone = existing.done === true
+  const inDone = incoming.done === true
+  if (exDone && !inDone) return existing
+  const merged = {
+    ...existing,
+    ...incoming,
+    id: existing.id || incoming.id,
+    role: existing.role || incoming.role,
+    ts: existing.ts || incoming.ts,
+  }
+  if (!exDone && !inDone) {
+    merged.text = incoming.text ?? ''
+    merged.done = false
+  } else {
+    merged.text = longer(existing.text, incoming.text)
+    merged.done = true
+  }
+  merged.thinking = longer(existing.thinking, incoming.thinking)
+  merged.tools = longerArray(existing.tools, incoming.tools)
+  merged.artifacts = longerArray(existing.artifacts, incoming.artifacts)
+  merged.diffs = longerArray(existing.diffs, incoming.diffs)
+  merged.notices = longerArray(existing.notices, incoming.notices)
+  merged.approvals = longerArray(existing.approvals, incoming.approvals)
+  merged.images = longerArray(existing.images, incoming.images)
+  if (incoming.error || existing.error) merged.error = incoming.error || existing.error
+  if (incoming.deliveryError || existing.deliveryError) merged.deliveryError = incoming.deliveryError || existing.deliveryError
+  if (incoming.usage || existing.usage) merged.usage = incoming.usage || existing.usage
+  if (incoming.cost != null || existing.cost != null) merged.cost = incoming.cost ?? existing.cost
+  if (incoming.turns != null || existing.turns != null) merged.turns = incoming.turns ?? existing.turns
+  if (incoming.startedAt || existing.startedAt) merged.startedAt = existing.startedAt || incoming.startedAt
+  if (incoming.endedAt || existing.endedAt) merged.endedAt = incoming.endedAt || existing.endedAt
+  if (incoming.proactive === true || existing.proactive === true) merged.proactive = true
+  if (incoming.fromTerminal === true || existing.fromTerminal === true) merged.fromTerminal = true
+  if (merged.images && !merged.images.length) delete merged.images
+  return merged
+}
+
+function mergeThread(stored, incoming) {
+  // incoming 是某个浏览器上传的「整条线程快照」：
+  //   - 两边都有的消息按 id 只前进不倒退地合并；
+  //   - 服务端独有的消息只有在「比这份快照最新一条还新」时才保留（另一个浏览器刚写的）；
+  //     否则认为客户端已经把它删了（重试上一轮 / 删掉一轮），不复活。
+  const incomingById = new Map()
+  for (const message of incoming.messages) incomingById.set(message.id, message)
+  const maxIncomingTs = incoming.messages.reduce((max, message) => Math.max(max, Number(message.ts) || 0), 0)
+  const byId = new Map()
+  for (const message of stored.messages || []) {
+    const fresh = incomingById.get(message.id)
+    if (fresh) byId.set(message.id, mergeMessage(message, fresh))
+    else if ((Number(message.ts) || 0) > maxIncomingTs) byId.set(message.id, message)
+  }
+  for (const message of incoming.messages) {
+    if (!byId.has(message.id)) byId.set(message.id, message)
+  }
+  const messages = [...byId.values()]
+    .sort((a, b) => (Number(a.ts) || 0) - (Number(b.ts) || 0))
+    .slice(-MAX_MESSAGES)
+  const fresh = (incoming.updatedAt || 0) >= (stored.updatedAt || 0)
+  return {
+    key: stored.key,
+    sessionId: fresh
+      ? (incoming.sessionId ?? stored.sessionId ?? null)
+      : (stored.sessionId ?? incoming.sessionId ?? null),
+    title: (fresh ? incoming.title : stored.title) || stored.title || incoming.title || '',
+    updatedAt: Math.max(stored.updatedAt || 0, incoming.updatedAt || 0),
+    messages,
+  }
+}
+
+export function createDesktopStateStore({ filePath, log = () => {} } = {}) {
+  const loaded = readJson(filePath, { version: 1, seats: {} })
+  const data = {
+    version: 1,
+    seats: loaded.seats && typeof loaded.seats === 'object' ? loaded.seats : {},
+  }
+  let loadedChanged = false
+  for (const [cli, seat] of Object.entries(data.seats)) {
+    if (!seat || typeof seat !== 'object') { delete data.seats[cli]; continue }
+    if (!Array.isArray(seat.threads)) seat.threads = []
+    if (typeof seat.model !== 'string') seat.model = ''
+    if (typeof seat.permission !== 'string') seat.permission = ''
+    if (typeof seat.thinking !== 'string') seat.thinking = ''
+    // v107：面板「设为默认」写入的席位默认（模型 / 思考深度），与 CLI 自己的配置无关
+    if (typeof seat.defaultModel !== 'string') seat.defaultModel = ''
+    if (typeof seat.defaultThinking !== 'string') seat.defaultThinking = ''
+    if (typeof seat.activeKey !== 'string') seat.activeKey = ''
+    // 启动时就把历史重复消息清掉（文件里曾堆出 4.7MB，拖垮浏览器连接）
+    for (const thread of seat.threads) {
+      if (!thread || !Array.isArray(thread.messages)) continue
+      const before = thread.messages.length
+      thread.messages = dedupeMessages(thread.messages)
+      if (thread.messages.length !== before) loadedChanged = true
+    }
+  }
+  const save = () => writeJsonAtomic(filePath, data)
+  if (loadedChanged) {
+    try { save() } catch { /* 写失败不影响使用 */ }
+    try { log('已清理历史重复消息') } catch { /* 忽略 */ }
+  }
+
+  const snapshot = (seat) => ({
+    threads: clone(seat.threads),
+    activeKey: seat.activeKey || '',
+    model: seat.model || '',
+    permission: seat.permission || '',
+    thinking: seat.thinking || '',
+    defaultModel: seat.defaultModel || '',
+    defaultThinking: seat.defaultThinking || '',
+    updatedAt: seat.updatedAt || 0,
+  })
+
+  const api = {
+    filePath,
+    seats: DESKTOP_SEATS,
+    list(cli) {
+      if (!DESKTOP_SEATS.includes(cli)) return null
+      const seat = data.seats[cli]
+      return seat ? snapshot(seat) : null
+    },
+    /**
+     * 合并一次客户端上报：线程按 key 合并、消息按 id 合并、设置取最新写入，
+     * `removed` 是客户端主动删除的线程 key（「新对话」删除/清理）。
+     */
+    save(cli, incoming = {}) {
+      if (!DESKTOP_SEATS.includes(cli)) throw new Error(`unknown seat: ${cli}`)
+      const seat = data.seats[cli] || (data.seats[cli] = {
+        threads: [], activeKey: '', model: '', permission: '', thinking: '', defaultModel: '', defaultThinking: '', updatedAt: 0,
+      })
+      let changed = false
+      const removed = new Set((Array.isArray(incoming.removed) ? incoming.removed : [])
+        .filter((key) => typeof key === 'string' && key && !key.startsWith('im:')))
+      if (removed.size) {
+        const before = seat.threads.length
+        seat.threads = seat.threads.filter((thread) => !removed.has(thread.key))
+        if (seat.threads.length !== before) changed = true
+      }
+      const threads = Array.isArray(incoming.threads) ? incoming.threads.slice(0, MAX_THREADS * 2) : []
+      for (const raw of threads) {
+        const clean = sanitizeThread(raw, cli)
+        if (!clean || removed.has(clean.key)) continue
+        const index = seat.threads.findIndex((thread) => thread.key === clean.key)
+        if (index < 0) {
+          seat.threads.push(clean)
+          changed = true
+        } else {
+          const merged = mergeThread(seat.threads[index], clean)
+          const before = seat.threads[index]
+          if (JSON.stringify(merged) !== JSON.stringify(before)) {
+            seat.threads[index] = merged
+            changed = true
+          }
+        }
+      }
+      seat.threads.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))
+      if (seat.threads.length > MAX_THREADS) {
+        seat.threads = seat.threads.slice(0, MAX_THREADS)
+        changed = true
+      }
+      for (const field of ['model', 'permission', 'thinking', 'defaultModel', 'defaultThinking']) {
+        if (typeof incoming[field] === 'string' && seat[field] !== incoming[field]) {
+          seat[field] = incoming[field].slice(0, 200)
+          changed = true
+        }
+      }
+      if (typeof incoming.activeKey === 'string' && incoming.activeKey
+        && seat.activeKey !== incoming.activeKey
+        && seat.threads.some((thread) => thread.key === incoming.activeKey)) {
+        seat.activeKey = incoming.activeKey
+        changed = true
+      }
+      if (!seat.threads.some((thread) => thread.key === seat.activeKey)) {
+        seat.activeKey = seat.threads[0]?.key || ''
+      }
+      if (changed) {
+        seat.updatedAt = Date.now()
+        save()
+        log(`${cli} ${seat.threads.length} 条线程`)
+      }
+      return snapshot(seat)
+    },
+  }
+  return api
+}

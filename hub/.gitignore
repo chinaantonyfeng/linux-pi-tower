@@ -1,0 +1,8 @@
+bin/
+etc/hub.db*
+etc/hub.tok
+etc/hub.key
+etc/hub.log
+*.db
+etc/hub.pw
+etc/seat_tokens.json
