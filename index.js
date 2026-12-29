@@ -3686,6 +3686,8 @@ export function apply(ctx, rawConfig = {}) {
   const feishuIm = createFeishuIm({
     log: (message) => log(`feishu: ${message}`),
     ...(config.feishuHome ? { homeDir: config.feishuHome } : {}),
+    // 飞书跟随面板当前会话：入站消息落到 desktop-state 里 activeKey 指向的那条线程。
+    desktop: desktopState,
     runTurn: runHeadlessChat,
     isBusy: (cli) => {
       const child = BUSY_CLI.get(cli)
@@ -3785,6 +3787,13 @@ export function apply(ctx, rawConfig = {}) {
         const url = new URL(req.url ?? '/', 'http://localhost')
         if (req.method === 'GET') {
           const cli = String(url.searchParams.get('cli') || '').trim()
+          // v1.3：一次拉全部席位（前端每 5 秒轮询飞书写入，6 个并发请求合成 1 个）。
+          if (cli === 'all') {
+            const seats = {}
+            for (const seat of DESKTOP_SEATS) seats[seat] = desktopState.list(seat)
+            sendJson(req, res, { ok: true, seats }, { cache: true })
+            return
+          }
           if (!DESKTOP_SEATS.includes(cli)) { reply({ ok: false, error: `unknown seat: ${cli}` }, 400); return }
           sendJson(req, res, { ok: true, cli, state: desktopState.list(cli) }, { cache: true })
           return

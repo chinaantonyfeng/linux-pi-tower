@@ -118,6 +118,7 @@ function sanitizeMessage(raw, cli, threadKey, index, imageBudget) {
   if (raw.startedAt) stored.startedAt = raw.startedAt
   if (raw.endedAt) stored.endedAt = raw.endedAt
   if (raw.fromTerminal === true) stored.fromTerminal = true
+  if (typeof raw.feishuMessageId === 'string' && raw.feishuMessageId) stored.feishuMessageId = raw.feishuMessageId.slice(0, 200)
   if (Array.isArray(raw.images) && raw.images.length && imageBudget.left > 0) {
     const kept = []
     for (const src of raw.images) {
@@ -202,10 +203,17 @@ function mergeThread(stored, incoming) {
   const byId = new Map()
   for (const message of stored.messages || []) {
     const fresh = incomingById.get(message.id)
-    if (fresh) byId.set(message.id, mergeMessage(message, fresh))
-    else if ((Number(message.ts) || 0) > maxIncomingTs) byId.set(message.id, message)
+    if (fresh) {
+      // 飞书来源的消息只认服务端（飞书回合写进来的），浏览器上传的快照不能覆盖它
+      if (message.origin === 'feishu') byId.set(message.id, message)
+      else byId.set(message.id, mergeMessage(message, fresh))
+    } else if (message.origin === 'feishu' || (Number(message.ts) || 0) > maxIncomingTs) {
+      byId.set(message.id, message)
+    }
   }
   for (const message of incoming.messages) {
+    // 客户端不能写/覆盖飞书来源的消息（只有服务端的飞书回合能写）
+    if (message.origin === 'feishu') continue
     if (!byId.has(message.id)) byId.set(message.id, message)
   }
   const messages = [...byId.values()]
@@ -265,6 +273,13 @@ export function createDesktopStateStore({ filePath, log = () => {} } = {}) {
     updatedAt: seat.updatedAt || 0,
   })
 
+  const findSeatThread = (cli, threadKey) => {
+    if (!DESKTOP_SEATS.includes(cli)) return null
+    const seat = data.seats[cli]
+    if (!seat || !Array.isArray(seat.threads)) return null
+    return { seat, thread: seat.threads.find((item) => item.key === threadKey) || null }
+  }
+
   const api = {
     filePath,
     seats: DESKTOP_SEATS,
@@ -272,6 +287,59 @@ export function createDesktopStateStore({ filePath, log = () => {} } = {}) {
       if (!DESKTOP_SEATS.includes(cli)) return null
       const seat = data.seats[cli]
       return seat ? snapshot(seat) : null
+    },
+    /** 面板当前正在看的那条桌面会话（activeKey 指向的线程）；没有则 null。 */
+    activeThread(cli) {
+      if (!DESKTOP_SEATS.includes(cli)) return null
+      const seat = data.seats[cli]
+      if (!seat || !Array.isArray(seat.threads) || !seat.threads.length) return null
+      const key = seat.activeKey || ''
+      return seat.threads.find((thread) => thread.key === key) || null
+    },
+    getThread(cli, threadKey) {
+      return findSeatThread(cli, threadKey)?.thread || null
+    },
+    /** 往桌面线程追加一条消息（飞书入站/回复写进面板当前会话）。 */
+    appendMessage(cli, threadKey, message = {}) {
+      const found = findSeatThread(cli, threadKey)
+      if (!found || !found.thread) return null
+      const { seat, thread } = found
+      if (!Array.isArray(thread.messages)) thread.messages = []
+      const id = typeof message.id === 'string' && message.id
+        ? message.id.slice(0, 200)
+        : `f-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
+      const stored = sanitizeMessage({ ...message, id }, cli, threadKey, thread.messages.length, { left: MAX_IMAGES_PER_THREAD })
+      if (!stored) return null
+      thread.messages.push(stored)
+      if (thread.messages.length > MAX_MESSAGES) thread.messages = thread.messages.slice(-MAX_MESSAGES)
+      thread.updatedAt = Date.now()
+      seat.updatedAt = Date.now()
+      save()
+      return stored
+    },
+    /** 更新桌面线程里的一条消息（飞书回合的答复/错误/思考写回）。 */
+    updateMessage(cli, threadKey, id, patch = {}) {
+      const found = findSeatThread(cli, threadKey)
+      const message = found?.thread?.messages?.find((item) => item.id === id)
+      if (!message) return null
+      for (const field of ['text', 'error', 'done', 'tools', 'usage', 'endedAt', 'startedAt', 'deliveryError', 'thinking', 'artifacts', 'diffs', 'notices', 'approvals', 'cost', 'turns', 'proactive']) {
+        if (patch[field] !== undefined) message[field] = patch[field]
+      }
+      found.thread.updatedAt = Date.now()
+      found.seat.updatedAt = Date.now()
+      save()
+      return message
+    },
+    /** 桌面线程的 CLI 会话 id 变了（飞书回合带回新的 sessionId）就写回。 */
+    setSessionId(cli, threadKey, sessionId) {
+      const found = findSeatThread(cli, threadKey)
+      if (!found || !found.thread) return false
+      if (typeof sessionId !== 'string' || !sessionId || found.thread.sessionId === sessionId) return false
+      found.thread.sessionId = sessionId
+      found.thread.updatedAt = Date.now()
+      found.seat.updatedAt = Date.now()
+      save()
+      return true
     },
     /**
      * 合并一次客户端上报：线程按 key 合并、消息按 id 合并、设置取最新写入，

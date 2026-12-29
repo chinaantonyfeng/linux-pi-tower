@@ -1710,7 +1710,7 @@ function menuIcon(name) {
         desktopTimer = setTimeout(() => { desktopTimer = null; uploadDesktop(); }, delay);
         if (typeof desktopTimer.unref === 'function') desktopTimer.unref();
       };
-      const applyRemoteDesktopState = (remote) => {
+      const applyRemoteDesktopState = (remote, uploadLocal = false) => {
         if (!remote || typeof remote !== 'object') return;
         const hydrateRemoteThread = (raw) => ({
           key: raw.key,
@@ -1745,7 +1745,10 @@ function menuIcon(name) {
               const incomingById = new Map(incoming.messages.map((message) => [message.id, message]));
               const messages = (local.messages || []).map((message) => {
                 const fromServer = incomingById.get(message.id);
-                return fromServer ? mergeSharedMessage(message, fromServer) : message;
+                if (!fromServer) return message;
+                // 飞书来源的消息以服务端为准（服务端飞书回合写进来的），本地不能覆盖
+                if (message.origin === 'feishu' || fromServer.origin === 'feishu') return fromServer;
+                return mergeSharedMessage(message, fromServer);
               });
               for (const message of incoming.messages) {
                 if (!localById.has(message.id)) messages.push(message);
@@ -1795,15 +1798,15 @@ function menuIcon(name) {
           try { commit(); } finally { applyingRemote = false; }
         }
         // 本地有内容的（升级前浏览器里的旧历史 / 离线那次写入的）补传一次，让服务端跟上。
-        if (localHasContent) scheduleDesktopUpload();
+        if (localHasContent && uploadLocal) scheduleDesktopUpload();
       };
-      const syncDesktopState = async () => {
+      const syncDesktopState = async (uploadLocal = false) => {
         if (typeof fetch !== 'function') return;
         try {
           const response = await fetch(`/dsh-ai-panel/desktop-state?cli=${encodeURIComponent(cli)}`);
           if (!response.ok) return;
           const data = await response.json();
-          if (data && data.ok && data.state) applyRemoteDesktopState(data.state);
+          if (data && data.ok && data.state) applyRemoteDesktopState(data.state, uploadLocal);
         } catch { /* 宿主暂时不可达：下次打开再同步 */ }
       };
       const commit = () => {
@@ -1863,7 +1866,7 @@ function menuIcon(name) {
       };
       // 页面加载后从服务端镜像恢复一次（本地空白时补全线程与模型 / 权限 / 思考设置）。
       if (typeof window !== 'undefined' && typeof fetch === 'function') {
-        setTimeout(() => { void syncDesktopState(); }, 80);
+        setTimeout(() => { void syncDesktopState(true); }, 80);
       }
       return {
         get: () => snapshot,
@@ -1990,6 +1993,10 @@ function menuIcon(name) {
           listeners.add(listener);
           return () => listeners.delete(listener);
         },
+        /** 拉一次服务端镜像（飞书回合写进桌面线程的消息靠它同步过来）。 */
+        syncDesktop: () => syncDesktopState(false),
+        /** 用已经拉到的 state 直接合并（批量拉全部席位时用，省掉每席再请求一次）。 */
+        syncDesktopFrom: (remote) => { if (remote) applyRemoteDesktopState(remote, false); },
       };
     }
 
@@ -2026,9 +2033,30 @@ function menuIcon(name) {
       } catch { /* 宿主暂时不可达：下一轮再试 */ }
       finally { sharedPollBusy = false; }
     };
+    // ★ v1.3 飞书跟随面板当前会话：飞书回合把消息写进桌面线程（服务端镜像），
+    //   这里定时拉一次镜像，电脑端就能看到飞书里刚说的话（反之亦然）。
+    let desktopPollBusy = false;
+    const pollDesktopThreads = async () => {
+      if (desktopPollBusy || typeof fetch !== 'function') return;
+      if (typeof document !== 'undefined' && document.hidden) return;
+      desktopPollBusy = true;
+      try {
+        const response = await fetchTimeout('/dsh-ai-panel/desktop-state?cli=all', {}, 12000);
+        if (!response.ok) return;
+        const data = await response.json();
+        if (!data || !data.ok) return;
+        const seats = data.seats && typeof data.seats === 'object' ? data.seats : {};
+        for (const seat of FEISHU_CLIENT_SEATS) {
+          if (STORES[seat] && typeof STORES[seat].syncDesktopFrom === 'function' && seats[seat]) STORES[seat].syncDesktopFrom(seats[seat]);
+        }
+      } catch { /* 宿主暂时不可达：下一轮再试 */ }
+      finally { desktopPollBusy = false; }
+    };
     if (typeof window !== 'undefined' && typeof document !== 'undefined' && typeof fetch === 'function') {
       setTimeout(() => { void pollSharedThreads(); }, 600);
       setInterval(() => { void pollSharedThreads(); }, 6000);
+      setTimeout(() => { void pollDesktopThreads(); }, 2500);
+      setInterval(() => { void pollDesktopThreads(); }, 5000);
     }
 
     /**
@@ -3754,7 +3782,9 @@ function menuIcon(name) {
           h('div', { style: { marginTop: 8, display: 'flex', flexWrap: 'wrap', gap: '4px 16px' } },
             ...['消息同步到派塔台', '始终同一会话', '电脑端消息不外发'].map((text) => h('span', { key: text, style: { fontSize: 12, fontWeight: 400, color: 'var(--dsw-text-secondary,#a1a1a6)', padding: 0, borderRadius: 0, background: 'none', border: 0 } }, `· ${text}`))),
           h('div', { style: { marginTop: 10, fontSize: 11.5, color: muted, lineHeight: 1.7 } },
-            '飞书发来的消息由这个席位回答，回复发回飞书并在派塔台留档；同一个飞书聊天永远沿用同一条会话与同一个 CLI 会话，不会每轮新开。')),
+            '飞书发来的消息由这个席位回答，回复发回飞书并在派塔台留档；飞书会跟随面板当前会话 —— 电脑上开哪条会话，飞书消息就接进哪条，用的是同一个 CLI 会话。'),
+          h('div', { style: { marginTop: 8, fontSize: 11.5, color: muted, lineHeight: 1.7 } },
+            '出门用手机发飞书 = 接着电脑上的会话继续做任务；面板开着哪条就是哪条。没有桌面会话时才会回退到独立的飞书会话。')),
         seat?.lastError ? h('div', { style: { marginTop: 10, padding: '10px 12px', borderRadius: 8, background: 'rgba(229,72,77,.07)', border: '1px solid rgba(229,72,77,.3)', color: '#f0a3a6', fontSize: 12, whiteSpace: 'pre-wrap', lineHeight: 1.6 } }, `最近错误：${seat.lastError}`) : null,
         (seat?.configured && seat?.enabled && !seat?.typingPermission && !(provision && isTypingRepair))
           ? h('div', { style: { marginTop: 12, padding: '12px 14px', borderRadius: 8, background: 'rgba(217,164,65,.07)', border: '1px solid rgba(217,164,65,.3)', fontSize: 12, lineHeight: 1.65, color: secondary } },
@@ -5412,7 +5442,7 @@ function menuIcon(name) {
           'data-user': message.role === 'user' ? '1' : '0',
         },
         h('div', { className: 'ap-col' },
-        String(activeKey || '').startsWith('im:') ? h('div', {
+        (String(activeKey || '').startsWith('im:') || message.origin === 'feishu') ? h('div', {
           style: {
             fontSize: '10.5px', marginBottom: 2, lineHeight: 1.4,
             color: message.origin === 'feishu' ? '#e0a83c' : 'var(--dsw-text-muted,#85858b)',

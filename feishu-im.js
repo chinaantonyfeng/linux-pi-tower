@@ -399,6 +399,19 @@ export function createFeishuIm(options = {}) {
   const configPath = options.configPath || path.join(home, 'ai-panel-im.json')
   const threadsPath = options.threadsPath || path.join(home, 'ai-panel-threads.json')
   const store = options.store || createSharedThreadStore({ filePath: threadsPath, log })
+  // 电脑端桌面会话镜像（index.js 注入）：飞书消息优先落到面板当前正在看的会话上，
+  // 找不到活跃桌面会话时才退回旧的 im:<cli>:<chatId> 线程。
+  const desktop = options.desktop || null
+
+  /** 面板当前活跃的桌面线程（非 im: 共享线程）；没有返回 null。 */
+  function activeDesktopThread(cli) {
+    if (!desktop) return null
+    try {
+      const thread = desktop.activeThread(cli)
+      if (thread && typeof thread.key === 'string' && thread.key && !thread.key.startsWith('im:')) return thread
+    } catch { /* 镜像读不到就退回共享线程 */ }
+    return null
+  }
   const rawConfig = readJson(configPath, { version: 1, seats: {} })
   const config = { version: 1, seats: rawConfig.seats && typeof rawConfig.seats === 'object' ? rawConfig.seats : {} }
   for (const cli of FEISHU_SEATS) {
@@ -832,31 +845,31 @@ export function createFeishuIm(options = {}) {
     if (waited > 0) await sleep(700) // 给电脑端把本轮结束的 sessionId/消息同步到服务端
   }
 
-  async function executeTurn(runtime, threadKey, prompt, promptMessageId, assistantId) {
+  async function executeTurn(runtime, target, prompt, promptMessageId, assistantId, chatId) {
     const cli = runtime.cli
-    const threadBefore = store.get(threadKey)
+    const threadBefore = target.get()
     if (!threadBefore) return
     let result = { text: '', errors: [], sessionId: null, tools: [], usage: null, doneCode: null }
     try {
       for (let attempt = 0; attempt < 4; attempt += 1) {
         await waitForIdle(cli)
-        const thread = store.get(threadKey) || threadBefore
+        const thread = target.get() || threadBefore
         let sessionId = thread.sessionId || undefined
         if (!sessionId && cli === 'pi') sessionId = randomUUID()
-        const own = thread.messages.find((message) => message.id === promptMessageId)
-        const ownSeq = own ? Number(own.seq) || 0 : Number.MAX_SAFE_INTEGER
-        // ★ 2026-12-25：本轮提问本身不能进 history（严格 < ownSeq）。首轮没有
+        // ★ 2026-12-25：本轮提问本身不能进 history（严格在它之前）。首轮没有
         //   sessionId 时 codex/mcode 走 withHistory(outgoing, history) 回放；以前
-        //   用 <= 把本轮提问也拼进去，prompt 变成「User: X\n\nUser: X」——17/18 号
+        //   把本轮提问也拼进去，prompt 变成「User: X\n\nUser: X」——17/18 号
         //   飞书首轮消息在 CLI 里出现两条一样的，根因就在这里。
-        const history = thread.messages
-          .filter((message) => message && message.id !== assistantId && typeof message.text === 'string' && message.text.trim()
-            && (message.role === 'user' || message.role === 'assistant')
-            && (ownSeq === Number.MAX_SAFE_INTEGER || Number(message.seq) < ownSeq))
+        const list = Array.isArray(thread.messages) ? thread.messages : []
+        const ownIndex = list.findIndex((message) => message && message.id === promptMessageId)
+        const prior = ownIndex >= 0 ? list.slice(0, ownIndex) : list.filter((message) => message && message.id !== assistantId && message.id !== promptMessageId)
+        const history = prior
+          .filter((message) => message && typeof message.text === 'string' && message.text.trim()
+            && (message.role === 'user' || message.role === 'assistant'))
           .slice(-40)
           .map((message) => ({ role: message.role, text: message.text }))
         try {
-          result = await options.runTurn(cli, { prompt, sessionId, history, threadKey })
+          result = await options.runTurn(cli, { prompt, sessionId, history, threadKey: target.key })
         } catch (error) {
           result = { text: '', errors: [errorText(error)], sessionId: null, tools: [], usage: null, doneCode: null }
         }
@@ -873,24 +886,24 @@ export function createFeishuIm(options = {}) {
       text, error, done: true, endedAt: Date.now(), tools: Array.isArray(result.tools) ? result.tools : [],
       ...(result.usage ? { usage: result.usage } : {}),
     }
-    // 飞书轮的思考、改动、提示、产物、成本也落库：电脑端打开同一条共享线程时能看到完整过程。
+    // 飞书轮的思考、改动、提示、产物、成本也落库：电脑端打开同一条会话时能看到完整过程。
     if (typeof result.thinking === 'string' && result.thinking) update.thinking = result.thinking.slice(-8000)
     if (Array.isArray(result.diffs) && result.diffs.length) update.diffs = result.diffs.slice(-24)
     if (Array.isArray(result.notices) && result.notices.length) update.notices = result.notices.slice(-12)
     if (Array.isArray(result.artifacts) && result.artifacts.length) update.artifacts = result.artifacts.slice(0, 12)
     if (result.cost != null) update.cost = result.cost
     if (result.turns != null) update.turns = result.turns
-    store.updateMessage(threadKey, assistantId, update)
-    if (typeof result.sessionId === 'string' && result.sessionId) store.setSessionId(threadKey, result.sessionId)
+    target.update(assistantId, update)
+    if (typeof result.sessionId === 'string' && result.sessionId) target.setSession(result.sessionId)
     let outbound = text
     if (!outbound) outbound = error ? `⚠ 处理失败：${error}` : '（智能体没有返回文字内容）'
     else if (error) outbound += `\n\n⚠ ${error}`
     try {
-      await sendFeishuText(active.get(cli) || runtime, threadBefore.feishu?.chatId || store.get(threadKey)?.feishu?.chatId, outbound)
+      await sendFeishuText(active.get(cli) || runtime, chatId || threadBefore.feishu?.chatId || target.get()?.feishu?.chatId, outbound)
     } catch (error) {
       const message = errorText(error)
       log(`${cli} 飞书回复发送失败：${message}`)
-      store.updateMessage(threadKey, assistantId, { deliveryError: message })
+      target.update(assistantId, { deliveryError: message })
     }
   }
 
@@ -928,19 +941,45 @@ export function createFeishuIm(options = {}) {
     text = text.replace(/@_user_\d+/g, ' ').replace(/@_all/g, ' ').replace(/[ \t]+\n/g, '\n').trim()
     if (!text) return
     const title = text.replace(/\s+/g, ' ').slice(0, 40)
-    const thread = store.ensureFeishuThread(cli, chatId, { chatType, ownerOpenId: openId, title })
-    if (thread.messages.some((item) => item.feishuMessageId === messageId)) return
-    const userMessage = store.appendMessage(thread.key, {
+    // ★ 2026-12-30：飞书跟随面板当前会话 —— 面板正在看哪条桌面线程，飞书消息就落到哪条，
+    //   用它的 CLI sessionId 续聊（人出门用飞书，回来电脑上看到的是同一段上下文）。
+    //   没有活跃桌面线程时才退回旧的 im:<cli>:<chatId> 共享线程。
+    const desktopThread = activeDesktopThread(cli)
+    let target
+    if (desktopThread) {
+      const key = desktopThread.key
+      if (Array.isArray(desktopThread.messages) && desktopThread.messages.some((item) => item && item.feishuMessageId === messageId)) return
+      target = {
+        key, kind: 'desktop',
+        get: () => (desktop.getThread(cli, key) || desktopThread),
+        append: (message) => desktop.appendMessage(cli, key, message),
+        update: (id, patch) => desktop.updateMessage(cli, key, id, patch),
+        setSession: (sessionId) => desktop.setSessionId(cli, key, sessionId),
+      }
+    } else {
+      const thread = store.ensureFeishuThread(cli, chatId, { chatType, ownerOpenId: openId, title })
+      if (thread.messages.some((item) => item.feishuMessageId === messageId)) return
+      target = {
+        key: thread.key, kind: 'im',
+        get: () => (store.get(thread.key) || thread),
+        append: (message) => store.appendMessage(thread.key, message),
+        update: (id, patch) => store.updateMessage(thread.key, id, patch),
+        setSession: (sessionId) => store.setSessionId(thread.key, sessionId),
+      }
+    }
+    const userMessage = target.append({
       role: 'user', text, origin: 'feishu', senderOpenId: openId, senderName: '飞书用户',
       feishuMessageId: messageId || undefined,
     })
     const bound = runtime || active.get(cli)
     if (!bound) return
-    const assistant = store.appendMessage(thread.key, { role: 'assistant', text: '', origin: 'feishu', done: false, startedAt: Date.now() })
+    if (!userMessage) { log(`${cli} 飞书入站消息没能写进目标会话（线程可能刚被删）`); return }
+    const assistant = target.append({ role: 'assistant', text: '', origin: 'feishu', done: false, startedAt: Date.now() })
+    if (!assistant) { log(`${cli} 飞书入站消息没能创建答复占位`); return }
     // 收到合法入站消息、且该席飞书在线时才亮起「输入中」；回复发出或失败后一定移除。
     const typing = beginFeishuTyping(bound, messageId)
     const task = async () => {
-      try { await executeTurn(bound, thread.key, text, userMessage.id, assistant.id) }
+      try { await executeTurn(bound, target, text, userMessage.id, assistant.id, chatId) }
       finally { await typing.stop() }
     }
     const queued = enqueueSeat(cli, task)
