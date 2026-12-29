@@ -913,6 +913,54 @@ const APPROVAL_CALLS = new Map()
 /** Nobody watching / user away: deny rather than leave the CLI hanging forever. */
 const APPROVAL_TIMEOUT_MS = 120000
 
+/**
+ * ★ v1.4 断线续传（reconnectable SSE）：浏览器连接断了，这一轮照旧在跑。
+ * 以前断了就只能靠前端 4 秒轮询 /models + 结束后读转录去「接回」，期间输出
+ * 全丢、界面挂着「连接断了」。现在每一轮把事件按序号存进内存缓冲：
+ *   TURN_STREAMS: turnId -> { cli, threadKey, events: [{ seq, payload }], done, code,
+ *                            at, waiters: Set<(ev|null)=>void> }
+ * 浏览器用 GET /dsh-ai-panel/chat-stream?turn=<id>&after=<seq> 重连，
+ * 先补发 after 之后的所有事件（含 done），还没结束就挂着继续收（新的 SSE 长连）。
+ * 缓冲 10 分钟后清理；同一轮最多保留 4000 条事件。
+ */
+const TURN_STREAMS = new Map()
+const TURN_STREAM_TTL_MS = 10 * 60_000
+const TURN_STREAM_MAX_EVENTS = 4000
+
+function pruneTurnStreams(now = Date.now()) {
+  for (const [id, turn] of TURN_STREAMS) {
+    if (now - (turn.at || 0) > TURN_STREAM_TTL_MS && turn.done) TURN_STREAMS.delete(id)
+  }
+}
+
+/** 把一条事件记进这一轮的缓冲，并叫醒所有挂着的重连者。 */
+function recordTurnEvent(turn, payload) {
+  if (!turn) return payload
+  const seq = turn.seq++
+  const enriched = { ...payload, seq }
+  turn.events.push({ seq, payload: enriched })
+  if (turn.events.length > TURN_STREAM_MAX_EVENTS) turn.events.splice(0, turn.events.length - TURN_STREAM_MAX_EVENTS)
+  turn.at = Date.now()
+  if (enriched.kind === 'done') turn.done = true
+  for (const wake of [...turn.waiters]) { try { wake() } catch { /* gone */ } }
+  if (turn.events.length % 200 === 0) pruneTurnStreams()
+  return enriched
+}
+
+/** 重连时补发 after 之后的事件（含 done）；没有更多就挂着等。返回 { events, done }。 */
+function drainTurnEvents(turn, after) {
+  const out = []
+  for (const entry of turn.events) {
+    if (entry.seq >= after) out.push(entry)
+  }
+  if (!out.length && turn.done === true) {
+    // 这一轮已经收尾、重连者只要 done：把最后那条 done 再补发一次，流才能正常结束。
+    const last = [...turn.events].reverse().find((entry) => entry.payload && entry.payload.kind === 'done')
+    if (last) out.push(last)
+  }
+  return { events: out, done: turn.done === true }
+}
+
 function resolveApproval(id, allow) {
   const call = APPROVAL_CALLS.get(id)
   if (!call) return false
@@ -2466,9 +2514,13 @@ export function apply(ctx, rawConfig = {}) {
       // Remember the port we are served on: the bot scheduler calls this very
       // endpoint for its own scheduled turns.
       learnPort(req)
+      // ★ v1.4 断线续传：这一轮的事件按序号进内存缓冲（TURN_STREAMS），浏览器
+      //   断线后可以用 /chat-stream?turn=<id>&after=<seq> 补回来，输出不再丢。
+      let turnRec = null
       // The browser may abort mid-stream (the panel's Stop button): writing to a
       // closed socket must never surface as an unhandled stream error.
       const send = (payload) => {
+        if (turnRec) payload = recordTurnEvent(turnRec, payload)
         if (res.writableEnded || res.destroyed) return
         try { res.write(`data: ${JSON.stringify(payload)}\n\n`) } catch { /* client gone */ }
       }
@@ -2581,9 +2633,22 @@ export function apply(ctx, rawConfig = {}) {
       // Approval bridge: claude asks through an MCP tool, so this turn needs an
       // id the tool call can be routed back to, and a teardown that never
       // leaves a tool call hanging if the browser goes away.
-      const turnId = randomUUID()
+      // 客户端可以自带 turnId（这样即使第一次 POST 的响应还没读到，它也能用同一个 id 重连）
+      const wantedTurnId = typeof body.turnId === 'string' && /^[A-Za-z0-9_-]{8,80}$/.test(body.turnId) ? body.turnId : ''
+      const turnId = wantedTurnId && !TURN_STREAMS.has(wantedTurnId) ? wantedTurnId : randomUUID()
+      pruneTurnStreams()
+      turnRec = {
+        cli, threadKey: panelThreadKey || '', seq: 1, events: [], done: false, at: Date.now(), waiters: new Set(),
+      }
+      TURN_STREAMS.set(turnId, turnRec)
+      // 先把 turn id 告诉客户端：断线后它拿这个 id 重连就能接上这一轮。
+      send({ kind: 'turn', id: turnId })
       APPROVAL_TURNS.set(turnId, { cli, send })
       const approval = cli === 'claude' ? approvalMcpSetup(turnId, req) : null
+      // ★ v1.4 断线续传：浏览器连接断了 ≠ 这一轮结束了。以前 res 一 close 就把
+      //   APPROVAL_TURNS 删掉（断线后 Claude 再问「能不能改文件」会被直接拒绝）、
+      //   把审批挂着的调用判死。现在只有「这一轮真的结束」（done / 进程退出 / 用户
+      //   点停止）才 releaseTurn；连接断了只停掉这条连接的 ping。
       const releaseTurn = () => {
         APPROVAL_TURNS.delete(turnId)
         for (const [id, call] of APPROVAL_CALLS) {
@@ -2596,7 +2661,6 @@ export function apply(ctx, rawConfig = {}) {
           try { fs.rmSync(approval.dir, { recursive: true, force: true }) } catch { /* best effort */ }
         }
       }
-      res.on('close', releaseTurn)
       const requestedSession = typeof body.sessionId === 'string' && body.sessionId.trim() ? body.sessionId.trim() : undefined
       const sessionId = requestedSession
       // ★ pi：会话 id 由面板保证。pi 的 `--mode rpc` 事件流**不报 session id**
@@ -3012,6 +3076,7 @@ export function apply(ctx, rawConfig = {}) {
       })
       child.panelStartedAt = Date.now()
       child.panelThreadKey = panelThreadKey || null
+      child.panelTurnId = turnId
       LIVE_CHILDREN.add(child)
       BUSY_CLI.set(cli, child)
       const startedStat = Date.now()
@@ -3399,6 +3464,7 @@ export function apply(ctx, rawConfig = {}) {
             stat.lastMs = Date.now() - startedStat
             send({ kind: 'done', code: 0 })
             res.end()
+            releaseTurn()
           }
           return
         }
@@ -3485,6 +3551,7 @@ export function apply(ctx, rawConfig = {}) {
         send({ kind: 'error', text: error.message })
         send({ kind: 'done' })
         res.end()
+        releaseTurn()
       })
       child.on('close', (code) => {
         disarmIdle()
@@ -3557,6 +3624,7 @@ export function apply(ctx, rawConfig = {}) {
           send({ kind: 'done', code })
           res.end()
         }
+        releaseTurn()
       })
       // ★ 2026-12-21：以前监听 req.on('close') —— 对 POST 请求，body 一读完 req 的
       //   close 就会触发（Node 语义：IncomingMessage 读完即 close），而且它注册在
@@ -3588,6 +3656,83 @@ export function apply(ctx, rawConfig = {}) {
     path: '/dsh-ai-panel/chat',
     handler: handleChat,
   }), 'ai-panel: chat route')
+
+  /**
+   * ★ v1.4 GET /dsh-ai-panel/chat-stream?turn=<id>&after=<seq>
+   * 断线续传：补发 after 之后的事件，没结束就继续挂在这条 SSE 上收（与 /chat 同样
+   * 每 15 秒发注释心跳）。客户端浏览器刷新 / 网络抖动后重连到同一轮，输出一条不丢。
+   */
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'exact',
+    path: '/dsh-ai-panel/chat-stream',
+    handler: async (req, res) => {
+      if (req.method !== 'GET') {
+        res.statusCode = 405
+        res.setHeader('allow', 'GET')
+        res.end()
+        return
+      }
+      const url = new URL(req.url ?? '/', 'http://localhost')
+      const turnId = String(url.searchParams.get('turn') ?? '').trim()
+      const turn = turnId ? TURN_STREAMS.get(turnId) : null
+      if (!turn) {
+        res.statusCode = 404
+        res.setHeader('content-type', 'application/json; charset=utf-8')
+        res.end(JSON.stringify({ ok: false, error: '这一轮已经结束太久，或者服务重启过；结果请看会话记录。' }))
+        return
+      }
+      res.writeHead(200, {
+        'content-type': 'text/event-stream; charset=utf-8',
+        'cache-control': 'no-store',
+        connection: 'keep-alive',
+        'x-accel-buffering': 'no',
+      })
+      res.on('error', () => { /* client gone */ })
+      res.write(': open\n\n')
+      let closed = false
+      let wroteAny = false
+      // after=<seq>：从这条 seq 起补发（断线重连）；after=tail 或不带：只收后续事件
+      // （页面刷新后挂回来，之前的正文已经在本地气泡里）。
+      const afterParam = url.searchParams.get('after')
+      let cursor = afterParam === null || afterParam === 'tail' || afterParam === ''
+        ? turn.seq
+        : Math.max(1, Math.floor(Number(afterParam) || 1))
+      const writeEvent = (payload) => {
+        if (closed || res.writableEnded || res.destroyed) return
+        try { res.write(`data: ${JSON.stringify(payload)}\n\n`); wroteAny = true } catch { /* client gone */ }
+      }
+      const ping = setInterval(() => {
+        if (closed || res.writableEnded || res.destroyed) return
+        try { res.write(': ping\n\n') } catch { /* client gone */ }
+      }, 15000)
+      const cleanup = () => {
+        closed = true
+        clearInterval(ping)
+        turn.waiters.delete(wake)
+      }
+      const wake = () => {
+        if (closed) return
+        for (const entry of turn.events) {
+          if (entry.seq < cursor) continue
+          writeEvent(entry.payload)
+          cursor = entry.seq + 1
+        }
+        if (turn.done === true) {
+          // 这一轮已经收尾：如果重连者还一条都没收到（after 已经过了最后一条），
+          // 补发最后那条 done，让流能正常结束。
+          if (!wroteAny) {
+            const last = [...turn.events].reverse().find((entry) => entry.payload && entry.payload.kind === 'done')
+            if (last) writeEvent(last.payload)
+          }
+          cleanup()
+          try { res.end() } catch { /* already closed */ }
+        }
+      }
+      res.on('close', cleanup)
+      turn.waiters.add(wake)
+      wake()
+    },
+  }), 'ai-panel: chat stream resume route')
 
   /**
    * 飞书入站与浏览器走同一条 handleChat 执行链：这里把真实请求/响应伪装成一次
@@ -4001,6 +4146,7 @@ const TERM_GEOM = { value: null, recent: [] }
           cli,
           pid: child?.pid ?? null,
           threadKey: child?.panelThreadKey || null,
+          turnId: child?.panelTurnId || null,
           running: Boolean(child) && child.exitCode === null && !child.killed && !child.turnSettled && Boolean(processAlive(child?.pid)),
         })),
         turns: [...APPROVAL_TURNS.keys()],
@@ -4440,7 +4586,7 @@ const TERM_GEOM = { value: null, recent: [] }
         const alive = Boolean(child) && child.exitCode === null && !child.killed && !child.turnSettled && processAlive(child.pid)
         if (!alive && child) BUSY_CLI.delete(cli)
         const running = alive
-          ? { running: true, seconds: Math.round((Date.now() - (child.panelStartedAt ?? Date.now())) / 1000), threadKey: child.panelThreadKey || null }
+          ? { running: true, seconds: Math.round((Date.now() - (child.panelStartedAt ?? Date.now())) / 1000), threadKey: child.panelThreadKey || null, turnId: child.panelTurnId || null }
           : { running: false, seconds: 0 }
         await refreshRouter(config)
         res.end(JSON.stringify({ ok: true, running, ...cliModels(cli, { codexPath: config.codexPath, cwd, config }) }))

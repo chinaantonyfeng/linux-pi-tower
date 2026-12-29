@@ -3909,6 +3909,8 @@ function menuIcon(name) {
       const elapsedText = elapsedSec >= 60 ? `${Math.floor(elapsedSec / 60)} 分 ${elapsedSec % 60} 秒` : `${elapsedSec} 秒`;
       const inputRef = React.useRef(null);
       const abortRef = React.useRef(null);
+      // ★ v1.4 断线续传：已经挂上 /chat-stream 的 turnId（刷新页面后接回那一轮用）
+      const attachedTurnRef = React.useRef(null);
       // ★ 2026-12-20：用户点「停止」后，finally 里不要再把排队中的下一条自动发出去
       //   （以前点停止反而会立刻开始下一条，像停不掉）。
       const stoppedRef = React.useRef(false);
@@ -4197,6 +4199,12 @@ function menuIcon(name) {
                 && current.threads.some((thread) => thread.key === data.running.threadKey);
               const target = known ? data.running.threadKey : (current.runningThread || current.activeKey);
               STORES[cli].set({ busy: true, runningThread: target });
+              // ★ v1.4：刷新页面后接回「运行中」时，顺手把这一轮的流挂回来（后续输出直接
+              //   续上），并把最后一条气泡改回「运行中」。
+              if (data.running.turnId && attachedTurnRef.current !== data.running.turnId) {
+                attachedTurnRef.current = data.running.turnId;
+                void attachTurnStream(data.running.turnId, target);
+              }
               const sameThread = target === current.activeKey;
               setModelNote(sameThread
                 ? `上一轮还在跑（已 ${data.running.seconds} 秒）——点发送键可以停止它`
@@ -4236,6 +4244,40 @@ function menuIcon(name) {
       //   已经不在了 —— 跑完时前端收不到 done，界面会永远停留在「运行中 · N 分」。
       //   所以这里在「busy 但没有活着的流」时轮询服务端，跑完就把状态收回来，
       //   并顺手把 claude 的最终答复从会话转录里补回气泡（刷新期间丢的那段）。
+      /** ★ v1.4：刷新页面 / 连接断了之后，用 turnId 挂回这一轮的流（只收后续事件）。 */
+      const attachTurnStream = async (turnId, threadKey) => {
+        // 刷新页面后 restore() 会把所有消息标成 done；这一轮还在跑，把最后一条改回「运行中」。
+        patchLastIn(threadKey, (message) => (message && message.role === 'assistant'
+          ? { ...message, done: false, endedAt: null } : message));
+        try {
+          const res = await fetch(`/dsh-ai-panel/chat-stream?turn=${encodeURIComponent(turnId)}&after=tail`, {
+            headers: { accept: 'text/event-stream' },
+          });
+          if (!res.ok || !res.body) return;
+          const reader = res.body.getReader();
+          const decoder = new TextDecoder();
+          let buffer = '';
+          for (;;) {
+            const { value, done } = await reader.read();
+            if (done) break;
+            buffer += decoder.decode(value, { stream: true });
+            let index;
+            while ((index = buffer.indexOf('\n\n')) >= 0) {
+              const frame = buffer.slice(0, index).trim();
+              buffer = buffer.slice(index + 2);
+              if (!frame.startsWith('data:')) continue;
+              let event;
+              try { event = JSON.parse(frame.slice(5).trim()); } catch { continue; }
+              if (applyPanelEvent(threadKey, event)) {
+                if (attachedTurnRef.current === turnId) attachedTurnRef.current = null;
+                return;
+              }
+            }
+          }
+        } catch { /* 下一轮再试 */ }
+        if (attachedTurnRef.current === turnId) attachedTurnRef.current = null;
+      };
+
       React.useEffect(() => {
         if (!busy) return undefined;
         let alive = true;
@@ -4246,7 +4288,19 @@ function menuIcon(name) {
             const res = await fetchTimeout(`/dsh-ai-panel/models?cli=${cli}`, {}, 10000);
             const data = await res.json();
             if (!alive || !data.ok || !STORES[cli].get().busy) return;
-            if (data.running && data.running.running) return;
+            if (data.running && data.running.running) {
+              // ★ v1.4：这一轮还在跑、且有 turnId —— 挂回它的流把后续输出接回来，
+              //   不再等它跑完才去读转录（那期间界面什么也看不到）。
+              const tid = data.running.turnId;
+              if (tid && attachedTurnRef.current !== tid) {
+                attachedTurnRef.current = tid;
+                const cur = STORES[cli].get();
+                const key = data.running.threadKey && cur.threads.some((t) => t.key === data.running.threadKey)
+                  ? data.running.threadKey : (cur.runningThread || cur.activeKey);
+                void attachTurnStream(tid, key);
+              }
+              return;
+            }
             const current = STORES[cli].get();
             // 这一轮属于它出发的那条会话（runningThread）；不能拿眼前这条的
             // sessionId 去读转录，否则切过会话后会把别的会话的旧答复补进来。
@@ -4408,6 +4462,88 @@ function menuIcon(name) {
         return { ...thread, messages: next };
       });
       const patchLast = (fn) => patchLastIn(store.get().activeKey, fn);
+
+      /**
+       * ★ v1.4 断线续传：把服务端一条 SSE 事件应用到某条会话上（send 的 /chat 流、
+       * 断线重连的 /chat-stream、以及刷新页面后接回的那条流，都走这一个入口）。
+       * 返回 true 表示这一轮收到了 done。
+       */
+      const applyPanelEvent = (threadKey, event) => {
+        if (!event || typeof event !== 'object') return false;
+        if (event.kind === 'turn') return false;
+        const patchTurn = (fn) => patchLastIn(threadKey, fn);
+        let finished = false;
+        try {
+          if (event.kind === 'session') store.patchThreadByKey(threadKey, (target) => ({ ...target, sessionId: event.id || null }));
+          else if (event.kind === 'text') patchTurn((message) => {
+            let thinking = message.thinking || '';
+            if (event.fromNarration) {
+              const lifted = String(event.text || '').trim();
+              if (lifted && thinking.trim() === lifted) thinking = '';
+              else if (lifted && thinking.endsWith(lifted)) thinking = thinking.slice(0, -lifted.length).trim();
+            }
+            return {
+              ...message,
+              thinking,
+              text: message.text ? `${message.text}\n\n${event.text}` : event.text,
+            };
+          });
+          else if (event.kind === 'tool') patchTurn((message) => {
+            const narration = String(message.text || '').trim();
+            const nextTools = [...(message.tools || []), { name: event.name, detail: event.detail, args: event.args }];
+            if (!narration) return { ...message, tools: nextTools };
+            return {
+              ...message,
+              text: '',
+              thinking: ((message.thinking || '') + (message.thinking ? '\n\n' : '') + narration).slice(-8000),
+              tools: nextTools,
+            };
+          });
+          else if (event.kind === 'thinking') patchTurn((message) => ({
+            ...message,
+            thinking: ((message.thinking || '') + (message.thinking ? '\n\n' : '') + event.text).slice(-8000),
+          }));
+          else if (event.kind === 'diff') patchTurn((message) => ({
+            ...message,
+            diffs: [...(message.diffs || []), { path: event.path, before: event.before, after: event.after, patch: event.patch }],
+          }));
+          else if (event.kind === 'notice') patchTurn((message) => ({ ...message, notices: [...(message.notices || []), String(event.text || '')].slice(-6) }));
+          else if (event.kind === 'approval') patchTurn((message) => ({
+            ...message,
+            approvals: [...(message.approvals || []), {
+              id: event.id, tool: event.tool, detail: event.detail, args: event.args, decided: null,
+            }].slice(-12),
+          }));
+          else if (event.kind === 'approval-end') patchTurn((message) => ({
+            ...message,
+            approvals: (message.approvals || []).map((item) => (item.id === event.id
+              ? { ...item, decided: event.allow ? 'allow' : (event.timedOut ? 'timeout' : 'deny') }
+              : item)),
+          }));
+          else if (event.kind === 'error') patchTurn((message) => ({ ...message, error: noteWriterConflict(event.text, threadKey) }));
+          else if (event.kind === 'result') patchTurn((message) => ({
+            ...message,
+            cost: event.cost,
+            turns: event.turns ?? message.turns,
+            usage: event.usage ?? message.usage,
+          }));
+          else if (event.kind === 'usage') patchTurn((message) => ({ ...message, usage: event.usage }));
+          else if (event.kind === 'artifacts') patchTurn((message) => ({
+            ...message,
+            artifacts: (Array.isArray(event.items) ? event.items : [])
+              .filter((item) => item && typeof item.path === 'string')
+              .slice(0, 12),
+          }));
+          else if (event.kind === 'done') {
+            finished = true;
+            patchTurn((message) => ({ ...message, done: true, endedAt: Date.now() }));
+            store.set({ busy: false, runningThread: null });
+            markBackgroundDone();
+            BUSY_HUB.refresh();
+          }
+        } catch { /* malformed event */ }
+        return finished;
+      };
 
       /** A panel-side command's answer: a short pair of bubbles, never sent to the CLI. */
       const pushNote = (text, note) => {
@@ -4687,6 +4823,46 @@ function menuIcon(name) {
 
         let sawDone = false;
         let recovering = false;
+        let lastSeq = 0;
+        // ★ v1.4 断线续传：turnId 由客户端先生成并随请求带上 —— 就算 POST 的响应
+        //   还没读到就断了（或页面刷新），也能用这个 id 去 /chat-stream 接回来。
+        let turnId = (() => {
+          try { if (window.crypto && typeof window.crypto.randomUUID === 'function') return window.crypto.randomUUID(); } catch { /* fall through */ }
+          return `t-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+        })();
+        // ★ v1.4 断线续传：把收到的事件统一交给 applyEvent（从 /chat 的流、以及断线后
+        //   重连 /chat-stream 的流都走它）。同一个 seq 只处理一次，保证不重复不丢。
+        const applyEvent = (event) => {
+          if (!event || typeof event !== 'object') return;
+          if (Number.isFinite(event.seq)) {
+            if (event.seq <= lastSeq) return;
+            lastSeq = event.seq;
+          }
+          // 服务端回的 turn id 才是权威的（它可能没采纳客户端提议的那个）。
+          if (event.kind === 'turn') { if (typeof event.id === 'string' && event.id) turnId = event.id; return; }
+          if (applyPanelEvent(thread.key, event)) sawDone = true;
+        };
+        // 读一条 SSE 流，把每个 data: 帧交给 applyEvent；返回 true 表示收到 done。
+        const readStream = async (reader) => {
+          const decoder = new TextDecoder();
+          let buffer = '';
+          for (;;) {
+            const { value, done } = await reader.read();
+            if (done) break;
+            buffer += decoder.decode(value, { stream: true });
+            let index;
+            while ((index = buffer.indexOf('\n\n')) >= 0) {
+              const frame = buffer.slice(0, index).trim();
+              buffer = buffer.slice(index + 2);
+              if (!frame.startsWith('data:')) continue;
+              let event;
+              try { event = JSON.parse(frame.slice(5).trim()); } catch { continue; }
+              applyEvent(event);
+              if (sawDone) return true;
+            }
+          }
+          return sawDone;
+        };
         try {
           const controller = new AbortController();
           abortRef.current = controller;
@@ -4697,6 +4873,7 @@ function menuIcon(name) {
               cli,
               prompt,
               threadKey: thread.key,
+              turnId,
               openui: openuiMode || undefined,
               sessionId,
               history,
@@ -4711,106 +4888,44 @@ function menuIcon(name) {
             const detail = await res.text().catch(() => '');
             throw new Error(`HTTP ${res.status} ${detail.slice(0, 200)}`);
           }
-          const reader = res.body.getReader();
-          const decoder = new TextDecoder();
-          let buffer = '';
-          for (;;) {
-            const { value, done } = await reader.read();
-            if (done) break;
-            buffer += decoder.decode(value, { stream: true });
-            let index;
-            while ((index = buffer.indexOf('\n\n')) >= 0) {
-              const frame = buffer.slice(0, index).trim();
-              buffer = buffer.slice(index + 2);
-              if (!frame.startsWith('data:')) continue;
-              let event;
-              try { event = JSON.parse(frame.slice(5).trim()); } catch { continue; }
-              // An empty id is the server saying "this session can no longer be resumed"
-              // (mcode: the working directory changed, or it archived the session) —
-              // forget it so the next send starts a fresh one.
-              if (event.kind === 'session') store.patchThreadByKey(thread.key, (target) => ({ ...target, sessionId: event.id || null }));
-              else if (event.kind === 'text') patchTurn((message) => {
-                // ★ 2026-12-20 空正文兜底：服务端把「只有口播、没有最终答复」的那段
-                //   口播用 fromNarration 提升为正文，这里把思考区里的同一段去掉，避免重复显示。
-                let thinking = message.thinking || '';
-                if (event.fromNarration) {
-                  const lifted = String(event.text || '').trim();
-                  if (lifted && thinking.trim() === lifted) thinking = '';
-                  else if (lifted && thinking.endsWith(lifted)) thinking = thinking.slice(0, -lifted.length).trim();
-                }
-                return {
-                  ...message,
-                  thinking,
-                  text: message.text ? `${message.text}\n\n${event.text}` : event.text,
-                };
-              });
-              else if (event.kind === 'tool') patchTurn((message) => {
-                // ★ 2026-12-20 统帅反馈「思维/过程被当正文显示」：工具调用前已经
-                //   流出来的正文（例如「我先查一下…」）是过程口播，不是最终答复。
-                //   收到工具事件时把这段搬进思考折叠区，正文只留工具跑完后的答复。
-                const narration = String(message.text || '').trim();
-                const nextTools = [...(message.tools || []), { name: event.name, detail: event.detail, args: event.args }];
-                if (!narration) return { ...message, tools: nextTools };
-                return {
-                  ...message,
-                  text: '',
-                  thinking: ((message.thinking || '') + (message.thinking ? '\n\n' : '') + narration).slice(-8000),
-                  tools: nextTools,
-                };
-              });
-              else if (event.kind === 'thinking') patchTurn((message) => ({
-                ...message,
-                thinking: ((message.thinking || '') + (message.thinking ? '\n\n' : '') + event.text).slice(-8000),
-              }));
-              else if (event.kind === 'diff') patchTurn((message) => ({
-                ...message,
-                diffs: [...(message.diffs || []), { path: event.path, before: event.before, after: event.after, patch: event.patch }],
-              }));
-              else if (event.kind === 'notice') patchTurn((message) => ({ ...message, notices: [...(message.notices || []), String(event.text || '')].slice(-6) }));
-              // The CLI is asking for permission (it parks its tool call until we
-              // answer). Push a card; the click POSTs the verdict back.
-              else if (event.kind === 'approval') patchTurn((message) => ({
-                ...message,
-                approvals: [...(message.approvals || []), {
-                  id: event.id, tool: event.tool, detail: event.detail, args: event.args, decided: null,
-                }].slice(-12),
-              }));
-              else if (event.kind === 'approval-end') patchTurn((message) => ({
-                ...message,
-                approvals: (message.approvals || []).map((item) => (item.id === event.id
-                  ? { ...item, decided: event.allow ? 'allow' : (event.timedOut ? 'timeout' : 'deny') }
-                  : item)),
-              }));
-              else if (event.kind === 'error') patchTurn((message) => ({ ...message, error: noteWriterConflict(event.text, thread.key) }));
-              else if (event.kind === 'result') patchTurn((message) => ({
-                ...message,
-                cost: event.cost,
-                turns: event.turns ?? message.turns,
-                usage: event.usage ?? message.usage,
-              }));
-              else if (event.kind === 'usage') patchTurn((message) => ({ ...message, usage: event.usage }));
-              // 本轮产物：服务端按 mtime 在这一轮新写/改过的文件里挑的卡片（点开即看）。
-              else if (event.kind === 'artifacts') patchTurn((message) => ({
-                ...message,
-                artifacts: (Array.isArray(event.items) ? event.items : [])
-                  .filter((item) => item && typeof item.path === 'string')
-                  .slice(0, 12),
-              }));
-              else if (event.kind === 'done') {
-                sawDone = true;
-                patchTurn((message) => ({ ...message, done: true, endedAt: Date.now() }));
-                // 服务端出结果就发 done；流可能还没关，先放掉「运行中」，
-                // 不然界面在收尾期间一直显示「运行中」（用户以为卡死）。
-                store.set({ busy: false, runningThread: null });
-                markBackgroundDone();
-                // 2026-12-25：本轮刚结束，谁在飞浮标/侧栏转圈立刻撤，不等 2 秒轮询。
-                BUSY_HUB.refresh();
+          let readError = null;
+          try {
+            await readStream(res.body.getReader());
+          } catch (streamError) {
+            if (stoppedRef.current || (streamError && streamError.name === 'AbortError')) throw streamError;
+            readError = streamError; // 连接断了（terminated / network error）：下面走重连
+          }
+          // ★ v1.4 断线续传：流断了但这一轮还在跑 —— 用 /chat-stream?turn=<id>&after=<seq>
+          //   重连（最多 3 次，退避 1s/2s/4s），把断线期间的事件一条不丢地补回来。
+          //   只有重连也失败、服务端说这一轮不在了，才退到原来的「自动接回」轮询。
+          if (!sawDone && !stoppedRef.current) {
+            const runningTurnId = turnId;
+            if (runningTurnId) {
+              let resumed = false;
+              for (let attempt = 0; attempt < 3 && !sawDone && !stoppedRef.current; attempt += 1) {
+                await new Promise((resolve) => setTimeout(resolve, 1000 * (2 ** attempt)));
+                if (stoppedRef.current) break;
+                try {
+                  const again = await fetch(`/dsh-ai-panel/chat-stream?turn=${encodeURIComponent(runningTurnId)}&after=${lastSeq + 1}`, {
+                    headers: { accept: 'text/event-stream' },
+                    signal: controller.signal,
+                  });
+                  if (again.ok && again.body) {
+                    resumed = true;
+                    await readStream(again.body.getReader());
+                    break;
+                  }
+                } catch { /* 再试一次 */ }
               }
+              if (resumed && sawDone) {
+                // 重连成功并收到 done：这一轮完整接回，不留「连接断了」的提示。
+              } else if (!sawDone && !stoppedRef.current) {
+                throw readError || new Error('network error: stream ended before done');
+              }
+            } else {
+              throw readError || new Error('network error: stream ended before done');
             }
           }
-          // 流没收到 done 就结束了（连接被掐：页面刷新/网络抖动/服务端收尾）——
-          // 服务端那一轮还在跑，走「自动接回」，绝不误报「与面板的连接断了」
-          if (!sawDone && !stoppedRef.current) throw new Error('network error: stream ended before done');
         } catch (error) {
           const aborted = Boolean(error) && error.name === 'AbortError';
           const dropped = !aborted && !stoppedRef.current && isConnectionDrop(error);
