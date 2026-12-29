@@ -6300,6 +6300,21 @@ function menuIcon(name) {
 .hb-status-pill.mid{color:var(--hb-warn);background:rgba(217,164,65,.07);border-color:rgba(217,164,65,.3)}
 .hb-recent-time{font-family:var(--dsw-font-mono,ui-monospace,SFMono-Regular,Consolas,monospace);font-size:11px;color:var(--hb-mut);white-space:nowrap;font-variant-numeric:tabular-nums}
 .hb-recent-seat{display:inline-flex;align-items:center;gap:6px;white-space:nowrap;font-weight:400;color:var(--hb-sec)}
+.hb-inv{display:grid;grid-template-columns:minmax(0,1fr) 220px;gap:28px;align-items:start}
+.hb-inv-main{min-width:0}
+.hb-inv-lead{font-size:13px;color:var(--hb-sec);line-height:1.85;margin:0 0 16px}
+.hb-inv-lead b{color:var(--hb-ink);font-weight:500}
+.hb-inv-field{margin-bottom:14px}
+.hb-inv-k{font-size:11px;color:var(--hb-mut);letter-spacing:.06em;margin-bottom:6px}
+.hb-inv-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.hb-inv-url{font-family:var(--dsw-font-mono,ui-monospace,Consolas,monospace);font-size:11.5px;color:var(--hb-ink);background:#141415;border:1px solid var(--hb-line);border-radius:6px;padding:7px 10px;overflow-wrap:anywhere}
+.hb-inv-code{font-family:var(--dsw-font-mono,ui-monospace,Consolas,monospace);font-size:14px;letter-spacing:.12em;color:var(--hb-accent);background:rgba(224,168,60,.1);border:1px solid rgba(224,168,60,.4);border-radius:6px;padding:5px 12px;font-weight:500}
+.hb-inv-note{font-size:11px;color:var(--hb-mut);line-height:1.8;margin:4px 0 0}
+.hb-inv-qr{text-align:center}
+.hb-inv-qrbox{display:inline-block;background:#fff;padding:10px;border-radius:8px;line-height:0}
+.hb-inv-qrbox svg{display:block}
+.hb-inv-qrcap{margin-top:8px;font-size:11px;color:var(--hb-mut)}
+@media (max-width:760px){.hb-inv{grid-template-columns:1fr}}
 .ap-hub .seat{border:1px solid var(--hb-line);border-radius:12px;padding:16px;margin-bottom:12px;background:var(--hb-surface,#19191b)}
 .ap-hub .seat.direct{border-style:dashed;background:transparent}
 .ap-hub .checks{display:flex;flex-wrap:wrap;gap:6px 12px;margin:8px 0}
@@ -6369,6 +6384,7 @@ function menuIcon(name) {
       sliders: ['M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6'],
       'arrow-right': ['M5 12h14M13 6l6 6-6 6'],
       layers: ['m12 2 9 5-9 5-9-5 9-5zM3 12l9 5 9-5M3 17l9 5 9-5'],
+      gift: ['M20 12v9H4v-9M2 7h20v5H2zM12 21V7M12 7H7.5a2.5 2.5 0 0 1 0-5C11 2 12 7 12 7zM12 7h4.5a2.5 2.5 0 0 0 0-5C13 2 12 7 12 7z'],
     };
 
     function HubIco({ name, size = 18, strokeWidth = 1.8 }) {
@@ -6664,6 +6680,7 @@ function menuIcon(name) {
         ['models', '模型池', 'cube', models.length],
         ['seats', '席位分配', 'users', `${hasTokenCount}/${HUB_SEAT_ORDER.length}`],
         ['sync', '同步与记录', 'sync', null],
+        ['invite', '邀请推荐', 'gift', null],
       ];
       const tabsBar = h('div', { className: 'hb-tabs', role: 'tablist', 'aria-label': '模型枢纽分区' },
         tabDefs.map(([k, label, ico, n]) => h('button', { key: k, type: 'button', role: 'tab', 'aria-selected': tab === k, className: `hb-tab${tab === k ? ' is-on' : ''}`, onClick: () => setTab(k) },
@@ -6858,6 +6875,40 @@ function menuIcon(name) {
             h('div', { className: 'hb-model-grid' },
               (Array.isArray(mcode.models) && mcode.models.length ? mcode.models : ['由 MiniMax Code 官方管理']).map((name) => h('span', { key: name, className: 'hb-chk', style: { cursor: 'default' } }, h(HubIco, { name: 'cube', size: 13 }), name))),
             h('div', { className: 'hb-seat-desc' }, 'MiniMax Code 不经过模型枢纽，也不使用上面的席位令牌；这里只展示它自己管理的官方模型。')));
+      } else if (tab === 'invite') {
+        const INVITE_URL = 'https://vectide.cn/purchase.html?ref=2R3MANCZ';
+        const INVITE_CODE = '2R3MANCZ';
+        const copyInvite = (value, label) => {
+          copyText(value).then((ok) => setNotice(ok ? `已复制${label}` : `复制${label}失败`));
+        };
+        body = h('div', null,
+          h('div', { className: 'hb-panel' },
+            h('div', { className: 'hb-panel-head' },
+              h('div', { className: 'hb-panel-ico' }, h(HubIco, { name: 'gift', size: 19 })),
+              h('div', { className: 'grow' },
+                h('div', { className: 'hb-panel-title' }, '邀请好友 · 得通用重置卡'),
+                h('div', { className: 'hb-panel-sub' }, '向量潮汐邀请计划 · 好友首购正式月卡及以上，你秒得 1 张通用重置卡 + ¥10 余额')),
+              h('a', { className: 'btn pri', href: INVITE_URL, target: '_blank', rel: 'noopener noreferrer' }, h(HubIco, { name: 'arrow-right', size: 14 }), '打开邀请页')),
+            h('div', { className: 'hb-inv' },
+              h('div', { className: 'hb-inv-main' },
+                h('p', { className: 'hb-inv-lead' }, '好友通过你的邀请链接注册，享 ', h('b', null, '¥9.9 体验升级 10 天 + ¥15 正式券'), '；好友首购正式月卡及以上，你秒得 ', h('b', null, '1 张通用重置卡 + ¥10 站内余额'), '。'),
+                h('div', { className: 'hb-inv-field' },
+                  h('div', { className: 'hb-inv-k' }, '邀请链接'),
+                  h('div', { className: 'hb-inv-row' },
+                    h('code', { className: 'hb-inv-url' }, INVITE_URL),
+                    h('button', { type: 'button', className: 'btn', onClick: () => copyInvite(INVITE_URL, '邀请链接') }, h(HubIco, { name: 'check', size: 13 }), '复制链接'))),
+                h('div', { className: 'hb-inv-field' },
+                  h('div', { className: 'hb-inv-k' }, '邀请码'),
+                  h('div', { className: 'hb-inv-row' },
+                    h('code', { className: 'hb-inv-code' }, INVITE_CODE),
+                    h('button', { type: 'button', className: 'btn', onClick: () => copyInvite(INVITE_CODE, '邀请码') }, h(HubIco, { name: 'check', size: 13 }), '复制邀请码'))),
+                h('p', { className: 'hb-inv-note' }, '通过链接进入会自动归因（有效期 60 天）；好友首次下单前仍可补填邀请码。重置卡可用于任意活跃的正式 CodingPlan 套餐，一键清零当前 5 小时窗口与本周已用额度。')),
+              h('div', { className: 'hb-inv-qr' },
+                h('div', { className: 'hb-inv-qrbox', 'aria-label': '邀请链接二维码' },
+                  h('svg', { viewBox: '0 0 35 35', width: 180, height: 180, shapeRendering: 'crispEdges' },
+                    h('path', { fill: '#ffffff', d: 'M0 0h35v35H0z' }),
+                    h('path', { stroke: '#000000', d: 'M1 1.5h7m1 0h1m3 0h2m1 0h2m6 0h1m2 0h7M1 2.5h1m5 0h1m2 0h1m1 0h1m1 0h2m3 0h2m6 0h1m5 0h1M1 3.5h1m1 0h3m1 0h1m2 0h2m1 0h1m1 0h5m1 0h4m2 0h1m1 0h3m1 0h1M1 4.5h1m1 0h3m1 0h1m1 0h2m1 0h1m4 0h2m3 0h2m3 0h1m1 0h3m1 0h1M1 5.5h1m1 0h3m1 0h1m1 0h2m1 0h3m2 0h1m2 0h1m4 0h1m1 0h1m1 0h3m1 0h1M1 6.5h1m5 0h1m1 0h1m1 0h4m1 0h1m1 0h2m1 0h1m1 0h2m2 0h1m5 0h1M1 7.5h7m1 0h1m1 0h1m1 0h1m1 0h1m1 0h1m1 0h1m1 0h1m1 0h1m1 0h1m1 0h7M9 8.5h1m3 0h1m4 0h1m1 0h4m1 0h1M1 9.5h1m3 0h1m1 0h4m5 0h1m1 0h1m3 0h9m2 0h1M2 10.5h5m1 0h1m1 0h2m1 0h1m1 0h5m2 0h1m1 0h1m1 0h1m3 0h2M1 11.5h2m1 0h1m1 0h3m1 0h2m1 0h5m1 0h1m4 0h1m5 0h1m1 0h1M1 12.5h1m1 0h3m2 0h1m2 0h1m1 0h2m8 0h3m6 0h2M2 13.5h2m1 0h1m1 0h2m1 0h2m1 0h2m1 0h2m2 0h1m2 0h1m3 0h1m2 0h1M3 14.5h2m3 0h2m4 0h2m3 0h3m3 0h1m2 0h1m2 0h1M6 15.5h2m1 0h1m1 0h2m1 0h3m4 0h2m1 0h9M1 16.5h6m1 0h2m1 0h2m2 0h5m2 0h1m1 0h6M1 17.5h1m1 0h1m1 0h1m1 0h6m1 0h2m2 0h1m1 0h1m1 0h1m4 0h1m1 0h1m2 0h1M10 18.5h2m2 0h3m2 0h1m4 0h1m5 0h2M2 19.5h2m3 0h1m1 0h1m1 0h1m2 0h3m1 0h1m2 0h6m1 0h1m1 0h1M1 20.5h1m1 0h3m2 0h3m4 0h2m1 0h5m3 0h1m1 0h1M2 21.5h2m1 0h1m1 0h1m2 0h1m1 0h2m5 0h1m1 0h1m3 0h3m1 0h2M1 22.5h3m2 0h1m2 0h1m2 0h4m1 0h2m1 0h1m1 0h3m2 0h1m2 0h3M5 23.5h4m1 0h5m2 0h2m1 0h1m3 0h3m2 0h1m2 0h1M5 24.5h1m3 0h1m1 0h1m1 0h1m4 0h1m1 0h4m1 0h1m1 0h1m4 0h1M1 25.5h2m1 0h4m2 0h2m1 0h1m1 0h2m1 0h1m2 0h3m1 0h5m3 0h1M9 26.5h2m1 0h2m2 0h4m1 0h2m2 0h1m3 0h1m1 0h2M1 27.5h7m1 0h1m1 0h1m2 0h1m1 0h1m2 0h1m5 0h1m1 0h1m1 0h2m1 0h1M1 28.5h1m5 0h1m3 0h1m3 0h1m1 0h1m2 0h2m1 0h1m1 0h1m3 0h1m2 0h1M1 29.5h1m1 0h3m1 0h1m1 0h1m2 0h2m1 0h1m1 0h1m5 0h1m1 0h6M1 30.5h1m1 0h3m1 0h1m2 0h1m1 0h1m2 0h1m3 0h3m2 0h2m1 0h6M1 31.5h1m1 0h3m1 0h1m2 0h2m3 0h2m1 0h1m2 0h1m1 0h1m3 0h5M1 32.5h1m5 0h1m2 0h2m3 0h5m2 0h1m1 0h2m4 0h1M1 33.5h7m1 0h2m3 0h1m2 0h2m1 0h4m6 0h1m2 0h1' }))),
+                h('div', { className: 'hb-inv-qrcap' }, '扫码直达邀请页')))));
       } else {
         let reportBox = null;
         if (applyReport) {

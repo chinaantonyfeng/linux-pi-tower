@@ -629,6 +629,22 @@ td .mono{font-family:var(--mono);font-size:11px;color:var(--t3)}
 .vzTip.on{display:block}
 .vzTip .th{color:var(--t3);font-family:var(--mono);font-size:10.5px;margin-bottom:1px}
 .vzTip b{color:var(--t1);font-family:var(--mono);font-weight:600;margin-right:4px}
+
+/* ---------- 邀请推荐 ---------- */
+.inv{display:grid;grid-template-columns:minmax(0,1fr) 220px;gap:28px;align-items:start}
+@media(max-width:760px){.inv{grid-template-columns:1fr}}
+.inv-lead{font-size:var(--f-13);color:var(--t2);line-height:1.85;margin-bottom:16px}
+.inv-lead b{color:var(--t1);font-weight:600}
+.inv-field{margin-bottom:14px}
+.inv-k{font-size:10.5px;color:var(--t3);letter-spacing:.08em;margin-bottom:6px}
+.inv-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.inv-url{font-family:var(--mono);font-size:11.5px;color:var(--t1);background:var(--surface-2);border:1px solid var(--line);border-radius:var(--r-1);padding:7px 10px;overflow-wrap:anywhere}
+.inv-code{font-family:var(--mono);font-size:var(--f-14);letter-spacing:.12em;color:var(--acc);background:var(--acc-soft);border:1px solid var(--acc-line);border-radius:var(--r-1);padding:5px 12px;font-weight:600}
+.inv-note{font-size:11px;color:var(--t3);line-height:1.8;margin-top:4px}
+.inv-qr{text-align:center}
+.inv-qr-box{display:inline-block;background:#fff;padding:10px;border-radius:var(--r-2);line-height:0}
+.inv-qr-box svg{display:block}
+.inv-qr-cap{margin-top:8px;font-size:11px;color:var(--t3)}
 </style>
 </head>
 <body>
@@ -643,6 +659,7 @@ td .mono{font-family:var(--mono);font-size:11px;color:var(--t3)}
     <div class="tab" data-v="v-models"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 4 7v10l8 4 8-4V7l-8-4Z"/><path d="m4 7 8 4 8-4M12 11v10"/></svg>模型池</div>
     <div class="tab" data-v="v-acl"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7 3v5.5c0 4.3-2.8 7.6-7 9.5-4.2-1.9-7-5.2-7-9.5V6l7-3Z"/><path d="m9 12 2.2 2.2L15.5 10"/></svg>席位权限</div>
     <div class="tab" data-v="v-usage"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19V5M4 19h16"/><path d="m7 15 4-4 3 3 5-6"/></svg>用量</div>
+    <div class="tab" data-v="v-invite"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12v9H4v-9"/><path d="M2 7h20v5H2z"/><path d="M12 21V7"/><path d="M12 7H7.5a2.5 2.5 0 0 1 0-5C11 2 12 7 12 7z"/><path d="M12 7h4.5a2.5 2.5 0 0 0 0-5C13 2 12 7 12 7z"/></svg>邀请推荐</div>
   </nav>
   <div class="grow"></div>
   <button id="taskBtn" class="topbtn" title="分拆任务面板">
@@ -833,6 +850,45 @@ td .mono{font-family:var(--mono);font-size:11px;color:var(--t3)}
     <div class="card">
       <div class="hd"><span class="t">最近事件</span><span class="s" id="usageEvLabel"></span></div>
       <div class="bd" id="evList"></div>
+    </div>
+  </div></div>
+</section>
+
+<!-- ==================== 邀请推荐 ==================== -->
+<section id="v-invite" class="view">
+  <div id="mScroll"><div id="mInner">
+    <div class="card">
+      <div class="hd"><span class="t">邀请好友 · 得通用重置卡</span><span class="s">向量潮汐邀请计划</span>
+        <span class="sp"></span>
+        <a class="btn pri sm" href="https://vectide.cn/purchase.html?ref=2R3MANCZ" target="_blank" rel="noopener noreferrer">打开邀请页</a></div>
+      <div class="bd">
+        <div class="inv">
+          <div class="inv-main">
+            <p class="inv-lead">好友通过你的邀请链接注册，享 <b>¥9.9 体验升级 10 天 + ¥15 正式券</b>；好友首购正式月卡及以上，你秒得 <b>1 张通用重置卡 + ¥10 站内余额</b>。</p>
+            <div class="inv-field">
+              <div class="inv-k">邀请链接</div>
+              <div class="inv-row">
+                <code class="inv-url">https://vectide.cn/purchase.html?ref=2R3MANCZ</code>
+                <button class="btn sm" data-copy="https://vectide.cn/purchase.html?ref=2R3MANCZ" data-copy-msg="已复制邀请链接" onclick="copyInvite(this)">复制链接</button>
+              </div>
+            </div>
+            <div class="inv-field">
+              <div class="inv-k">邀请码</div>
+              <div class="inv-row">
+                <code class="inv-code">2R3MANCZ</code>
+                <button class="btn sm" data-copy="2R3MANCZ" data-copy-msg="已复制邀请码" onclick="copyInvite(this)">复制邀请码</button>
+              </div>
+            </div>
+            <p class="inv-note">通过链接进入会自动归因（有效期 60 天）；好友首次下单前仍可补填邀请码。重置卡可用于任意活跃的正式 CodingPlan 套餐，一键清零当前 5 小时窗口与本周已用额度。</p>
+          </div>
+          <div class="inv-qr">
+            <div class="inv-qr-box" aria-label="邀请链接二维码">
+              <svg viewBox="0 0 35 35" width="180" height="180" shape-rendering="crispEdges"><path fill="#ffffff" d="M0 0h35v35H0z"/><path stroke="#000000" d="""" + qr + """"/></svg>
+            </div>
+            <div class="inv-qr-cap">扫码直达邀请页</div>
+          </div>
+        </div>
+      </div>
     </div>
   </div></div>
 </section>
@@ -1261,6 +1317,14 @@ $('feed').addEventListener('click',e=>{
 });
 function copyText(t){
   const done=()=>toast('已复制路径');
+  if(navigator.clipboard&&navigator.clipboard.writeText){
+    navigator.clipboard.writeText(t).then(done).catch(()=>legacyCopy(t,done));
+  }else legacyCopy(t,done);
+}
+function copyInvite(btn){
+  const t=btn.getAttribute('data-copy')||'';
+  const msg=btn.getAttribute('data-copy-msg')||'已复制';
+  const done=()=>toast(msg,'ok');
   if(navigator.clipboard&&navigator.clipboard.writeText){
     navigator.clipboard.writeText(t).then(done).catch(()=>legacyCopy(t,done));
   }else legacyCopy(t,done);
