@@ -2,13 +2,13 @@
   "name": "linux-pi-tower",
   "version": "1.1.0",
   "license": "MIT",
-  "homepage": "https://github.com/chinaantonyfeng/dsh-pi-tower#readme",
+  "homepage": "https://github.com/chinaantonyfeng/linux-pi-tower#readme",
   "repository": {
     "type": "git",
-    "url": "https://github.com/chinaantonyfeng/dsh-pi-tower.git"
+    "url": "https://github.com/chinaantonyfeng/linux-pi-tower.git"
   },
   "bugs": {
-    "url": "https://github.com/chinaantonyfeng/dsh-pi-tower/issues"
+    "url": "https://github.com/chinaantonyfeng/linux-pi-tower/issues"
   },
   "description": "Linux PI TOWER（派塔台）：一个界面接入 6 个 CLI agent（Claude Code / Codex / Pi / OpenCode / Kimi Code / MiniMax Code）。统一对话与终端（会话续接、回看/复制、同步到对话）、审批卡片、思考折叠、待办与 diff、体检与自动任务、跨面板「谁在飞」状态、模型枢纽管理。装完即用：CLI 路径自动发现（PATH / npm 全局 / 常见安装位置），内置技能集合可让 AI agent 帮装 CLI 并对接。不自研 agent 能力，只做接入与呈现。",
   "type": "module",
