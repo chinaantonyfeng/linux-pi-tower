@@ -4905,12 +4905,20 @@ const TERM_GEOM = { value: null, recent: [] }
     path: '/dsh-ai-panel/static',
     handler: (req, res) => {
       const url = new URL(req.url ?? '/', 'http://localhost')
-      const name = path.basename(url.searchParams.get('file') ?? '')
-      if (!/^(xterm|addon-fit)\.(js|css)$/.test(name) && !/^openui-(bundle\.min\.js|styles\.css|frame\.html)$/.test(name)) { res.statusCode = 404; res.end('not found'); return }
-      const file = path.join(path.dirname(fileURLToPath(import.meta.url)), 'static', name)
+      const rawName = String(url.searchParams.get('file') ?? '')
+      // ★ 2026-12-31：Markdown 渲染要用的两个 vendored 库（离线随包分发）：
+      //   katex/katex.min.js、katex/katex.css、katex/fonts/*.woff2、highlight.min.js
+      const vendored = /^katex\/(katex\.min\.js|katex\.css|fonts\/KaTeX_[A-Za-z0-9_.-]+\.woff2)$/.test(rawName)
+        || /^(highlight\.min\.js)$/.test(rawName)
+      if (!vendored && !/^(xterm|addon-fit)\.(js|css)$/.test(rawName) && !/^openui-(bundle\.min\.js|styles\.css|frame\.html)$/.test(rawName)) { res.statusCode = 404; res.end('not found'); return }
+      const staticDir = path.join(path.dirname(fileURLToPath(import.meta.url)), 'static')
+      const file = vendored ? path.join(staticDir, ...rawName.split('/')) : path.join(staticDir, path.basename(rawName))
+      const name = path.basename(file)
       try {
         const body = fs.readFileSync(file)
-        res.setHeader('content-type', name.endsWith('.css') ? 'text/css; charset=utf-8' : name.endsWith('.html') ? 'text/html; charset=utf-8' : 'text/javascript; charset=utf-8')
+        res.setHeader('content-type', name.endsWith('.css') ? 'text/css; charset=utf-8'
+          : name.endsWith('.html') ? 'text/html; charset=utf-8'
+          : name.endsWith('.woff2') ? 'font/woff2' : 'text/javascript; charset=utf-8')
         // OpenUI 画框页会随版本调（量高逻辑），不缓存；两个 3MB 的资源照旧长缓存。
         res.setHeader('cache-control', name.endsWith('.html') ? 'no-store' : 'public, max-age=86400')
         res.end(body)

@@ -11,6 +11,8 @@
 | `static/addon-fit.js` | [@xterm/addon-fit](https://github.com/xtermjs/xterm.js) 0.11.0 的压缩产物 | MIT，版权归 The xterm.js authors 所有 |
 | `static/openui-bundle.min.js`、`static/openui-styles.css` | [@openuidev/browser-bundle](https://github.com/thesysdev/openui) 0.2.4 的浏览器渲染包与样式 | MIT，版权归 Thesys / OpenUI contributors 所有 |
 | `static/openui-prompt.txt` | OpenUI 官方 openui-lang 系统提示（由 `@openuidev/lang-core` 1.3.0 的提示词生成器 / openuiChatLibrary 生成） | MIT，版权归 Thesys / OpenUI contributors 所有 |
+| `static/katex/katex.min.js`、`static/katex/katex.css`、`static/katex/fonts/*.woff2` | [KaTeX](https://github.com/KaTeX/KaTeX) 0.19.6 的压缩产物与字体（CSS 已改写为只引用随包 woff2 字体） | MIT，版权归 Khan Academy 与 KaTeX contributors 所有；许可全文见 `static/katex/LICENSE` |
+| `static/highlight.min.js` | [highlight.js](https://github.com/highlightjs/highlight.js) 11.13.0 的浏览器压缩产物 | BSD-3-Clause，版权归 Josh Goebel 与 highlight.js contributors 所有；许可全文见 `static/highlight.LICENSE.txt` |
 
 MIT 许可要求在再分发时保留版权与许可声明；上述文件经过压缩，原始版权头已不可见，
 因此在此处集中声明。xterm 许可全文见 <https://github.com/xtermjs/xterm.js/blob/master/LICENSE>；

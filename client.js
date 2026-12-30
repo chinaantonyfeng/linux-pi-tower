@@ -540,6 +540,68 @@ window.__ModuleLoader__.load({
       });
       return xtermLoader;
     };
+    // ── Markdown 增强用的两个 vendored 库（2026-12-31，离线随包分发）───────────────
+    //   KaTeX      → 数学公式（$…$ / $$…$$）
+    //   highlight.js → 代码块语法高亮
+    // 都是 /dsh-ai-panel/static 路由发的同源静态文件，首次需要时再加载；没加载成功
+    // 就退回纯文本 / 纯 MathML，绝不阻塞消息渲染。
+    let katexLoader = null;
+    let hljsLoader = null;
+    const loadKatex = () => {
+      if (window.katex) return Promise.resolve(window.katex);
+      if (katexLoader) return katexLoader;
+      katexLoader = new Promise((resolve, reject) => {
+        if (!document.querySelector('link[data-ap-katex]')) {
+          const link = document.createElement('link');
+          link.rel = 'stylesheet';
+          link.href = '/dsh-ai-panel/static?file=katex/katex.css';
+          link.dataset.apKatex = '1';
+          document.head.appendChild(link);
+        }
+        const script = document.createElement('script');
+        script.src = '/dsh-ai-panel/static?file=katex/katex.min.js';
+        script.onload = () => (window.katex ? resolve(window.katex) : reject(new Error('katex 未就绪')));
+        script.onerror = () => { katexLoader = null; reject(new Error('katex 下载失败')); };
+        document.head.appendChild(script);
+      }).catch(() => null);
+      return katexLoader;
+    };
+    const loadHljs = () => {
+      if (window.hljs) return Promise.resolve(window.hljs);
+      if (hljsLoader) return hljsLoader;
+      hljsLoader = new Promise((resolve, reject) => {
+        const script = document.createElement('script');
+        script.src = '/dsh-ai-panel/static?file=highlight.min.js';
+        script.onload = () => (window.hljs ? resolve(window.hljs) : reject(new Error('hljs 未就绪')));
+        script.onerror = () => { hljsLoader = null; reject(new Error('hljs 下载失败')); };
+        document.head.appendChild(script);
+      }).catch(() => null);
+      return hljsLoader;
+    };
+    // 两个库加载完就通知整个面板重画一次（渲染结果依赖它们是否就绪）。
+    const MD_VENDOR = { katex: false, hljs: false, listeners: new Set() };
+    const subscribeMdVendor = (fn) => { MD_VENDOR.listeners.add(fn); return () => MD_VENDOR.listeners.delete(fn); };
+    const mdVendorVersion = () => (MD_VENDOR.katex ? 1 : 0) + (MD_VENDOR.hljs ? 2 : 0);
+    if (typeof document !== 'undefined' && typeof document.createElement === 'function') {
+      // 页面空闲时预加载（不挡首屏渲染）
+      const preload = () => {
+        void loadKatex().then((k) => {
+          if (!k) return;
+          MD_VENDOR.katex = true;
+          markdownCache.clear(); // 已经按「没有公式支持」渲染过的消息要重算
+          for (const fn of MD_VENDOR.listeners) { try { fn(); } catch { /* ignore */ } }
+        });
+        void loadHljs().then((h) => {
+          if (!h) return;
+          MD_VENDOR.hljs = true;
+          markdownCache.clear();
+          for (const fn of MD_VENDOR.listeners) { try { fn(); } catch { /* ignore */ } }
+        });
+      };
+      if (document.readyState === 'complete') setTimeout(preload, 800);
+      else document.addEventListener('DOMContentLoaded', () => setTimeout(preload, 800), { once: true });
+    }
+
     const toB64 = (text) => btoa(unescape(encodeURIComponent(text)));
 
     /* 终端 TUI 一旦切到备用屏（`?1049h`），xterm 的滚动缓冲就不再生效 ——
@@ -1082,9 +1144,50 @@ function menuIcon(name) {
   }, MENU_ICONS[name] || [])
 }
 
+    // ── 数学公式（KaTeX）──────────────────────────────────────────────────────
+    // 只在明确成对时才当公式：$…$ 行内、$$…$$ 块级。
+    // 规则（同 pandoc）：开 $ 后不能是空白，闭 $ 前不能是空白、闭 $ 后不能紧跟数字
+    // （这样 "$5 和 $10" 这种金额不会被吞成公式）。KaTeX 没加载好就原样显示。
+    const mdMathHtml = (tex, displayMode) => {
+      const katex = window.katex;
+      if (!katex || typeof katex.renderToString !== 'function') return null;
+      try {
+        return katex.renderToString(String(tex), { displayMode, throwOnError: false, strict: 'ignore', trust: false });
+      } catch { return null; }
+    };
+    /** 找行内 $…$ 的闭合位置。找不到返回 -1。 */
+    function findInlineMathClose(text, from) {
+      let i = from;
+      while (i < text.length) {
+        const ch = text[i];
+        if (ch === '\\') { i += 2; continue; }
+        if (ch === '\n') return -1;           // 行内公式不跨行
+        if (ch === '$') {
+          const before = text[i - 1];
+          const after = text[i + 1];
+          if (before && !/\s/.test(before) && !(after && /[0-9]/.test(after))) return i;
+        }
+        i += 1;
+      }
+      return -1;
+    }
+
     /** 代码块：右上角带「复制」，比手动拖选整段代码方便。 */
     function CodeBlock({ text, lang }) {
       const [note, setNote] = React.useState('');
+      // ★ 2026-12-31：语法高亮（highlight.js，离线 vendored）。没就绪 / 语言不认识
+      //   就退回纯文本；高亮出来的 HTML 是 hljs 自己转义生成的，不含用户原始标签。
+      const hljsVersion = React.useSyncExternalStore(subscribeMdVendor, mdVendorVersion, mdVendorVersion);
+      const highlighted = React.useMemo(() => {
+        const hljs = window.hljs;
+        if (!hljs || typeof hljs.highlight !== 'function') return null;
+        const language = String(lang || '').trim().split(/\s+/)[0].toLowerCase();
+        const registered = language && (hljs.getLanguage ? hljs.getLanguage(language) : null);
+        try {
+          if (registered) return hljs.highlight(text, { language, ignoreIllegals: true }).value;
+          return hljs.highlightAuto(text).value;
+        } catch { return null; }
+      }, [text, lang, hljsVersion]);
       const timerRef = React.useRef(null);
       React.useEffect(() => () => { if (timerRef.current) clearTimeout(timerRef.current); }, []);
       const copy = (event) => {
@@ -1113,7 +1216,13 @@ function menuIcon(name) {
             background: 'rgba(237,237,237,0.14)', border: RULE,
             fontFamily: MONO, fontSize: '12px', lineHeight: '18px',
           },
-        }, h('code', { style: { fontFamily: 'inherit' } }, text)));
+        }, highlighted !== null
+          ? h('code', {
+            className: 'hljs',
+            style: { fontFamily: 'inherit' },
+            dangerouslySetInnerHTML: { __html: highlighted },
+          })
+          : h('code', { style: { fontFamily: 'inherit' } }, text)));
     }
 
     // ── Markdown 渲染器（2026-12-31 重写：补齐 CLI 输出常见的写法）─────────────────
@@ -1390,6 +1499,42 @@ function menuIcon(name) {
           continue;
         }
 
+        // 数学公式：$…$ 行内 / $$…$$ 块级（★ 2026-12-31，KaTeX）
+        if (ch === '$') {
+          const display = source[i + 1] === '$';
+          const delim = display ? '$$' : '$';
+          const bodyStart = i + delim.length;
+          // 开 $ 后不能紧跟空白（"$ 5" 不是公式）
+          if (source[bodyStart] && !/\s/.test(source[bodyStart])) {
+            const close = display
+              ? source.indexOf('$$', bodyStart)
+              : findInlineMathClose(source, bodyStart);
+            if (close > bodyStart && !/\s$/.test(source.slice(bodyStart, close))) {
+              const after = source[close + delim.length];
+              // 闭合后不能紧跟数字（"$5 和 $10" 的第二个 $ 不是公式闭合）
+              if (!(after && /[0-9]/.test(after))) {
+                const html = mdMathHtml(source.slice(bodyStart, close), display);
+                if (html !== null) {
+                  push(h('span', {
+                    key: key(),
+                    className: display ? 'ap-katex ap-katex-block' : 'ap-katex',
+                    style: display ? { display: 'block', overflowX: 'auto', margin: '6px 0' } : undefined,
+                    dangerouslySetInnerHTML: { __html: html },
+                  }));
+                  i = close + delim.length;
+                  continue;
+                }
+              }
+            }
+          }
+          // 不是公式：原样输出整段 $ 串
+          let run = 1;
+          while (source[i + run] === '$') run += 1;
+          push(source.slice(i, i + run));
+          i += run;
+          continue;
+        }
+
         // 强调：**粗**、__粗__、~~删~~、*斜*、_斜_（_ 要词边界，避免 some_var_name 与 2 * 3 * 4）
         if (ch === '*' || ch === '_' || ch === '~') {
           let run = 1;
@@ -1446,7 +1591,7 @@ function menuIcon(name) {
         let j = i + 1;
         while (j < source.length) {
           const c = source[j];
-          if ('\\`![]<*_~&\n'.includes(c)) break;
+          if ('\\`![]<*_~&$\n'.includes(c)) break;
           if ((c === 'h' || c === 'H') && /^https?:\/\//i.test(source.slice(j))) break;
           j += 1;
         }
@@ -1551,6 +1696,7 @@ function menuIcon(name) {
         if (isListItem(line)) return true;
         if (isTableAt(index)) return true;
         if (isSetext(index)) return true;
+        if (/^\s*\$\$/.test(line)) return true;   // 块级数学公式打断段落
         return false;
       };
 
@@ -1571,6 +1717,42 @@ function menuIcon(name) {
         }
         const line = lines[index];
         if (!line.trim()) { index += 1; continue; }
+
+        // 块级数学公式：$$ … $$ （可跨行）—— ★ 2026-12-31
+        if (/^\s*\$\$/.test(line)) {
+          const afterOpen = line.trim().slice(2);
+          const collected = [];
+          let cursor = index;
+          let first = true;
+          let finished = false;
+          while (cursor < lines.length) {
+            const cur = lines[cursor];
+            let rest = first ? afterOpen : cur;
+            first = false;
+            const closeAt = rest.indexOf('$$');
+            if (closeAt >= 0) {
+              collected.push(rest.slice(0, closeAt));
+              cursor += 1;
+              finished = true;
+              break;
+            }
+            collected.push(rest);
+            cursor += 1;
+          }
+          if (finished) {
+            const html = mdMathHtml(collected.join('\n').trim(), true);
+            if (html !== null) {
+              blocks.push(h('div', {
+                key: blockKey(),
+                className: 'ap-katex ap-katex-block',
+                style: { display: 'block', overflowX: 'auto', margin: '6px 0' },
+                dangerouslySetInnerHTML: { __html: html },
+              }));
+              index = cursor;
+              continue;
+            }
+          }
+        }
 
         // 缩进代码块（4 空格 / Tab）
         if (isIndentedCode(line)) {
@@ -2927,6 +3109,24 @@ function menuIcon(name) {
 .ap-md>:first-child{margin-top:0}
 .ap-md>:last-child{margin-bottom:0}
 .ap-md a{color:var(--ap-tint)}
+/* ★ 2026-12-31 数学公式（KaTeX）容器与一点留白；KaTeX 自己的样式由 katex.css 提供 */
+.ap-katex{display:inline-block;vertical-align:middle;max-width:100%}
+.ap-katex-block{display:block;margin:6px 0;overflow-x:auto;overflow-y:hidden}
+.ap-katex .katex{font-size:1.02em}
+.ap-katex-block .katex-display{margin:0}
+/* ★ 2026-12-31 代码高亮（highlight.js）：暗色主题配色，随面板深色底 */
+.ap-code .hljs{background:transparent;color:#e6e6e6}
+.ap-code .hljs-comment,.ap-code .hljs-quote{color:#7a7f8a;font-style:italic}
+.ap-code .hljs-keyword,.ap-code .hljs-selector-tag,.ap-code .hljs-meta .hljs-keyword,.ap-code .hljs-doctag,.ap-code .hljs-name{color:#c792ea}
+.ap-code .hljs-string,.ap-code .hljs-regexp,.ap-code .hljs-addition,.ap-code .hljs-attribute,.ap-code .hljs-meta .hljs-string{color:#a5d6a7}
+.ap-code .hljs-number,.ap-code .hljs-literal,.ap-code .hljs-variable,.ap-code .hljs-template-variable,.ap-code .hljs-type,.ap-code .hljs-selector-attr,.ap-code .hljs-selector-pseudo{color:#f78c6c}
+.ap-code .hljs-title,.ap-code .hljs-section,.ap-code .hljs-title.function_{color:#82aaff}
+.ap-code .hljs-title.class_,.ap-code .hljs-title.class{color:#ffcb6b}
+.ap-code .hljs-attr,.ap-code .hljs-property,.ap-code .hljs-params{color:#82aaff}
+.ap-code .hljs-built_in,.ap-code .hljs-symbol,.ap-code .hljs-bullet,.ap-code .hljs-link{color:#89ddff}
+.ap-code .hljs-deletion{color:#ef9a9a}
+.ap-code .hljs-emphasis{font-style:italic}
+.ap-code .hljs-strong{font-weight:700}
 .ap-code{position:relative;margin:0 0 8px}
 .ap-code-lang{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:10px;line-height:1.4;color:var(--dsw-text-muted,#85858b);padding:0 0 2px 2px;user-select:none}
 .ap-code pre{margin:0!important;padding-right:58px!important}
@@ -4408,6 +4608,8 @@ function menuIcon(name) {
       const updates = React.useSyncExternalStore(UPDATE_HUB.subscribe, UPDATE_HUB.get, UPDATE_HUB.get);
       // 面板自己的版本号（来自 package.json，经 /dsh-ai-panel/version）
       const panelVer = React.useSyncExternalStore(VERSION_HUB.subscribe, VERSION_HUB.get, VERSION_HUB.get);
+      // ★ 2026-12-31：KaTeX / highlight.js 加载完成后重画一次，已渲染的消息换成带公式/高亮的版本。
+      const mdVendorV = React.useSyncExternalStore(subscribeMdVendor, mdVendorVersion, mdVendorVersion);
       // 每个接入飞书的席位右上角的配置抽屉（只对五个席位显示，Hermes/OpenClaw 用官方插件）
       const [showFeishu, setShowFeishu] = React.useState(false);
       // 产物：这次对话交回来的文件 + 工作目录里最近改过的文件，点开就能看
@@ -7016,7 +7218,7 @@ function menuIcon(name) {
       kimi: { name: 'Kimi Code', role: '长上下文', rgb: '251,146,60' },
       mcode: { name: 'MiniMax Code', role: 'MiniMax 官方直连', rgb: '34,211,238' },
     };
-    const HUB_AGENT_KEY = { claude: 'claude', codex: 'codex', pi: 'pi', opencode: 'opencode', kimi: 'kimi' };
+    const HUB_AGENT_KEY = { '智脑16号': 'claude', '智脑18号': 'codex', '智脑20号': 'pi', '智脑21号': 'opencode', '智脑22号': 'kimi' };
 
     const HUB_ICO_PATHS = {
       overview: ['M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z'],
