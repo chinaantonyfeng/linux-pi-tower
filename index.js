@@ -1307,8 +1307,8 @@ export function collectTurnArtifacts(cwd, sinceMs, limit = 10, touched = []) {
   if (!cwd || !sinceMs) return out
   const started = sinceMs - 1500
   // ★ 2026-12-31：本轮工具明确改过的文件（tool_use file_path / file_change 等）优先收进来。
-  //   以前只靠扫工作目录的 mtime：工作目录很大时（几十万条目录项），6000 次访问上限
-  //   根本走不到子目录，结果「本轮产物」永远是空的。
+  //   以前只靠扫工作目录的 mtime：工作目录很大时（几十万条目录项），6000 次访问
+  //   上限根本走不到子目录，结果「本轮产物」永远是空的。
   const seen = new Set()
   for (const filePath of Array.isArray(touched) ? touched : []) {
     if (!filePath || seen.has(filePath)) continue

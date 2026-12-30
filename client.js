@@ -1082,6 +1082,40 @@ function menuIcon(name) {
   }, MENU_ICONS[name] || [])
 }
 
+    /** 代码块：右上角带「复制」，比手动拖选整段代码方便。 */
+    function CodeBlock({ text, lang }) {
+      const [note, setNote] = React.useState('');
+      const timerRef = React.useRef(null);
+      React.useEffect(() => () => { if (timerRef.current) clearTimeout(timerRef.current); }, []);
+      const copy = (event) => {
+        if (event) event.stopPropagation();
+        const done = (message) => {
+          setNote(message);
+          if (timerRef.current) clearTimeout(timerRef.current);
+          timerRef.current = setTimeout(() => setNote(''), 1600);
+        };
+        try {
+          copyText(text).then((ok) => done(ok ? '已复制' : '复制失败'));
+        } catch { done('复制失败'); }
+      };
+      return h('div', { className: 'ap-code' },
+        lang ? h('div', { className: 'ap-code-lang' }, lang) : null,
+        h('button', {
+          type: 'button',
+          className: `ap-code-copy${note === '已复制' ? ' is-done' : ''}`,
+          onClick: copy,
+          title: '复制这段代码',
+          'aria-label': '复制代码',
+        }, note || '复制'),
+        h('pre', {
+          style: {
+            padding: '8px 10px', borderRadius: '6px', overflowX: 'auto',
+            background: 'rgba(237,237,237,0.14)', border: RULE,
+            fontFamily: MONO, fontSize: '12px', lineHeight: '18px',
+          },
+        }, h('code', { style: { fontFamily: 'inherit' } }, text)));
+    }
+
     // ── Markdown 渲染器（2026-12-31 重写：补齐 CLI 输出常见的写法）─────────────────
     const INLINE_LIMIT = 100000;
 

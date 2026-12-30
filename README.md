@@ -3,7 +3,7 @@
 **一个界面，接入六个 AI 编程命令行助手**：Claude Code / Codex / Pi / OpenCode / Kimi Code / MiniMax Code。
 独立运行（不依赖 DSH 客户端），自带 **模型枢纽（hub）** 与**内置装机技能**——把技能交给你的 agent，它就能替你装好 CLI、配好模型。
 
-- 版本：`1.5.0`（语义化版本，唯一来源 `package.json`）
+- 版本：`1.5.1`（语义化版本，唯一来源 `package.json`）
 - 许可：MIT（见 [LICENSE](LICENSE)）
 - 运行环境：Linux / 飞牛 fnOS（Debian 12 底，x86_64），Node ≥ 22.19（建议 24），无需桌面环境
 
