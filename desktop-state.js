@@ -13,7 +13,6 @@
  */
 import fs from 'node:fs'
 import path from 'node:path'
-import { createHash } from 'node:crypto'
 
 /** 面板上所有有对话存储的席位（与 client.js 的 STORES 对应）。 */
 export const DESKTOP_SEATS = Object.freeze(['claude', 'codex', 'pi', 'opencode', 'kimi', 'mcode'])
@@ -63,19 +62,35 @@ const longerArray = (a, b) => {
  * 老版本用例 legacy id（按 index 生成）把同一段答复在多次重传中重复存了十几遍：
  * 实测 claude 线程 200 条里 126 条是重复，JSON 3.8MB → 去重后 0.29MB。
  * 不改变顺序、不合并不同内容；只删「角色 / 时间 / 正文 / 思考 / 工具」全等的那几条。
+ * ★ 2026-12-30：legacy/hc 这两类「导入生成」的 id 不看时间与下标 —— 它们的 ts 是
+ *   上传时的 Date.now()，同一段对话每次上传都不一样，按 ts 去重永远删不掉。
  */
+function legacyDedupeKey(message) {
+  return [
+    message.role || '',
+    String(message.text || '').slice(0, 2000),
+    String(message.thinking || '').slice(0, 2000),
+    JSON.stringify(message.tools || []),
+  ].join('|')
+}
+function isGeneratedId(id) {
+  return typeof id === 'string' && (id.startsWith('legacy-') || id.startsWith('hc-'))
+}
 function dedupeMessages(messages) {
   const seen = new Set()
   const out = []
   for (const message of (Array.isArray(messages) ? messages : [])) {
     if (!message || typeof message !== 'object') continue
-    const key = [
-      message.role || '',
-      message.ts || '',
-      String(message.text || '').slice(0, 2000),
-      String(message.thinking || '').slice(0, 2000),
-      JSON.stringify(message.tools || []),
-    ].join('|')
+    const key = isGeneratedId(message.id)
+      ? `gen|${legacyDedupeKey(message)}`
+      : [
+        message.id || '',
+        message.role || '',
+        message.ts || '',
+        String(message.text || '').slice(0, 2000),
+        String(message.thinking || '').slice(0, 2000),
+        JSON.stringify(message.tools || []),
+      ].join('|')
     if (seen.has(key)) continue
     seen.add(key)
     out.push(message)
@@ -83,18 +98,29 @@ function dedupeMessages(messages) {
   return out
 }
 
-function legacyMessageId(cli, key, index, message) {
-  const fingerprint = [cli, key, index, message?.role || '', message?.ts || '', String(message?.text ?? '').slice(0, 400)].join('|')
-  return `legacy-${createHash('sha1').update(fingerprint).digest('hex').slice(0, 20)}`
+/**
+ * ★ 2026-12-30：导入来源的消息（同步到对话 / 历史会话 / 压缩摘要）没有稳定 id。
+ * 以前按「下标 + ts」生成 legacy id —— 下标会因数组变长而变、ts 是上传时的
+ * Date.now()，同一段对话每传一次就是一条新 id，反复上传就在同一个线程里堆几十遍
+ * （claude 线程 200 条里 170 条 legacy，同一段答复 85 份）。现在按「内容指纹」发号：
+ * 内容一样就是同一个 id，重传多少次都只留一条。
+ * 算法必须与 client.js 的 messageContentId 完全一致（同一指纹 → 同一个 id），
+ * 否则浏览器与服务端各发一个 id，合并时同一条消息会被算成两条。
+ */
+function contentMessageId(message) {
+  const text = [message?.role || '', String(message?.text ?? ''), String(message?.thinking ?? ''), JSON.stringify(message?.tools || [])].join('|')
+  let hash = 5381
+  for (let i = 0; i < text.length; i += 1) hash = ((hash * 33) ^ text.charCodeAt(i)) >>> 0
+  return `hc-${hash.toString(36)}-${text.length.toString(36)}`
 }
 
 function sanitizeMessage(raw, cli, threadKey, index, imageBudget) {
   if (!raw || typeof raw !== 'object') return null
   const role = raw.role === 'assistant' ? 'assistant' : 'user'
   const text = clip(typeof raw.text === 'string' ? raw.text : '', MAX_TEXT)
-  const id = typeof raw.id === 'string' && raw.id
+  const id = typeof raw.id === 'string' && raw.id && !isGeneratedId(raw.id)
     ? raw.id.slice(0, 200)
-    : legacyMessageId(cli, threadKey, index, raw)
+    : contentMessageId({ role, text, thinking: typeof raw.thinking === 'string' ? raw.thinking : '', tools: Array.isArray(raw.tools) ? raw.tools : [] })
   const stored = {
     id,
     role,
@@ -249,11 +275,19 @@ export function createDesktopStateStore({ filePath, log = () => {} } = {}) {
     if (typeof seat.defaultThinking !== 'string') seat.defaultThinking = ''
     if (typeof seat.activeKey !== 'string') seat.activeKey = ''
     // 启动时就把历史重复消息清掉（文件里曾堆出 4.7MB，拖垮浏览器连接）
+    // ★ 2026-12-30：同时把旧 legacy 消息改发「内容指纹」id（与 client.js 同算法），
+    //   这样浏览器再上传同一段对话时按 id 命中，不再堆出新的副本。
     for (const thread of seat.threads) {
       if (!thread || !Array.isArray(thread.messages)) continue
       const before = thread.messages.length
-      thread.messages = dedupeMessages(thread.messages)
-      if (thread.messages.length !== before) loadedChanged = true
+      for (const message of thread.messages) {
+        if (!message || !isGeneratedId(message.id)) continue
+        const nextId = contentMessageId(message)
+        if (message.id !== nextId) { message.id = nextId; loadedChanged = true }
+      }
+      const deduped = dedupeMessages(thread.messages)
+      thread.messages = deduped
+      if (deduped.length !== before) loadedChanged = true
     }
   }
   const save = () => writeJsonAtomic(filePath, data)

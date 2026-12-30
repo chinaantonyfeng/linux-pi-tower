@@ -772,17 +772,36 @@ window.__ModuleLoader__.load({
                       }));
                     if (!incoming.length) { setStatus('终端会话里还没有可同步的对话'); return; }
                     let added = 0;
+                    // ★ 2026-12-30 统帅反馈「同步后新消息跑到前面去了」：
+                    //   ① 同步进来的消息以前没有 id/ts ⇒ 每次上传都被服务端造新 id、堆重复，
+                    //      还把气泡顶到最前面。现在带内容指纹 id + 此刻的时间；
+                    //   ② 配对的 user/assistant 按原文对齐，不再只比前 80 个字。
+                    const keyed = incoming.map((message) => {
+                      const withMeta = { ...message, origin: 'desktop' };
+                      return { ...withMeta, id: messageContentId(withMeta) };
+                    });
                     store.patchThread((thread) => {
-                      const seen = new Set(thread.messages.map((message) => `${message.role}:${(message.text || '').slice(0, 80)}`));
-                      const fresh = incoming.filter((message) => {
-                        const key = `${message.role}:${message.text.slice(0, 80)}`;
+                      const seen = new Set(thread.messages.map((message) => `${message.role}:${(message.text || '').trim()}`));
+                      const fresh = keyed.filter((message) => {
+                        const key = `${message.role}:${(message.text || '').trim()}`;
                         if (seen.has(key)) return false;
                         seen.add(key);
                         return true;
                       });
                       added = fresh.length;
-                      return fresh.length ? { ...thread, messages: [...thread.messages, ...fresh] } : thread;
+                      // 同步进来的消息统一按「现在」的时间戳落在最后，不再排到历史前面。
+                      const lastTs = Number(thread.messages[thread.messages.length - 1]?.ts) || 0;
+                      const startTs = Math.max(Date.now(), lastTs + 1);
+                      const fixed = fresh.map((message, index) => ({ ...message, ts: startTs + index }));
+                      return fresh.length ? { ...thread, messages: [...thread.messages, ...fixed] } : thread;
                     });
+                    // 同步完滚到底：统帅要看到的是「刚同步进来的对话」，不是停在上面的旧位置。
+                    setTimeout(() => {
+                      try {
+                        const node = document.querySelector('.ap-body');
+                        if (node) node.scrollTop = node.scrollHeight;
+                      } catch { /* not mounted */ }
+                    }, 80);
                     setStatus(added
                       ? `已把终端里 ${added} 条新对话同步过来（共 ${incoming.length} 条）`
                       : '没有新对话（终端里的内容已经同步过了）');
@@ -1372,6 +1391,23 @@ function menuIcon(name) {
       messageSeq += 1;
       return `${prefix}-${Date.now().toString(36)}-${messageSeq.toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
     }
+    /**
+     * ★ 2026-12-30：没有 id 的旧消息用「内容指纹」当 id（不含下标与时间）。
+     * 以前服务端用「下标 + ts」造 legacy id，而上传时 ts 是 Date.now() ⇒ 每上传一次
+     * 就是一条新 id，同一段对话在同一个线程里堆了几十遍（claude 线程 200 条里 156 条
+     * 是重复）。指纹只由内容决定，重传多少次都是同一个 id。
+     */
+    function messageContentId(message) {
+      // 与服务端 desktop-state.js 的 contentMessageId 同算法 + 同口径裁剪
+      // （thinking 只留后 8000、tools 只留后 24 —— 上传镜像时也是这么裁的），
+      // 保证同一段对话两边算出同一个 id。
+      const thinking = String(message?.thinking ?? '').slice(-8000);
+      const tools = Array.isArray(message?.tools) ? message.tools.slice(-24) : [];
+      const text = [message?.role || '', String(message?.text ?? ''), thinking, JSON.stringify(tools)].join('|');
+      let hash = 5381;
+      for (let i = 0; i < text.length; i += 1) hash = ((hash * 33) ^ text.charCodeAt(i)) >>> 0;
+      return `hc-${hash.toString(36)}-${text.length.toString(36)}`;
+    }
 
     /**
      * ★ pi 是唯一一个「面板自己发号」的 agent：它的 rpc 事件流不报会话 id
@@ -1483,9 +1519,34 @@ function menuIcon(name) {
         }
         return out;
       };
+      /**
+       * ★ 2026-12-30：旧版「同步到对话」/历史会话/压缩导入消息时没给 id（也没给 ts），
+       * 服务端按「下标+ts」造 legacy id ⇒ 反复上传会无限堆重复。恢复/合并时给这类消息
+       * 补一个内容指纹 id；内容完全相同的旧 legacy 消息只留第一条。
+       */
+      const stableMessageId = (message) => {
+        if (message && typeof message.id === 'string' && message.id && !/^legacy-/.test(message.id)) return message.id;
+        return messageContentId(message);
+      };
+      const normalizeMessages = (messages) => {
+        const seen = new Set();
+        const out = [];
+        for (const message of (Array.isArray(messages) ? messages : [])) {
+          if (!message || typeof message !== 'object') continue;
+          const legacy = !message.id || /^legacy-/.test(String(message.id));
+          const next = legacy ? { ...message, id: stableMessageId(message) } : message;
+          if (legacy) {
+            const key = [next.id, String(next.text || '').slice(0, 200), String(next.thinking || '').slice(0, 200)].join('|');
+            if (seen.has(key)) continue;
+            seen.add(key);
+          }
+          out.push(next);
+        }
+        return out;
+      };
       const settle = (thread) => ({
         ...thread,
-        messages: dedupeLocalMessages(thread.messages).slice(-MAX_MESSAGES).map((message) => ({ ...message, done: true })),
+        messages: normalizeMessages(dedupeLocalMessages(thread.messages)).slice(-MAX_MESSAGES).map((message) => ({ ...message, done: true })),
       });
       const blank = () => {
         const thread = newThreadFor(cli);
@@ -4446,7 +4507,12 @@ function menuIcon(name) {
           if (!data.ok) throw new Error(data.error || '载入失败');
           store.addThread({
             ...newThread(entry.id, entry.title),
-            messages: (data.messages ?? []).map((message) => ({ ...message, done: true })),
+            // ★ 2026-12-30：历史会话导入的消息也补稳定 id + 递增时间，否则会被服务端
+            //   重复造 legacy id、排序时挤到最前面。
+            messages: (data.messages ?? []).map((message, index) => {
+              const withMeta = { ...message, done: true, ts: Number(message.ts) || Date.now() + index };
+              return { ...withMeta, id: messageContentId(withMeta) };
+            }),
           });
           setShowHistory(false);
         } catch (error) {
@@ -4548,12 +4614,15 @@ function menuIcon(name) {
       /** A panel-side command's answer: a short pair of bubbles, never sent to the CLI. */
       const pushNote = (text, note) => {
         if (!note) return;
+        // ★ 2026-12-30：面板指令气泡以前没有 id/ts ⇒ 服务端每条都换一个 legacy id、
+        //   重复上传会堆副本，且按 ts 排序时掉到历史最前面。现在给稳定 id 和此刻的 ts。
+        const now = Date.now();
         store.patchThread((thread) => ({
           ...thread,
           messages: [
             ...thread.messages,
-            { role: 'user', text, tools: [] },
-            { role: 'assistant', text: note, tools: [], done: true },
+            { id: makeMessageId('u'), role: 'user', text, tools: [], ts: now, done: true, origin: 'desktop' },
+            { id: makeMessageId('a'), role: 'assistant', text: note, tools: [], ts: now + 1, done: true, origin: 'desktop' },
           ],
         }));
       };
@@ -4913,7 +4982,9 @@ function menuIcon(name) {
                   if (again.ok && again.body) {
                     resumed = true;
                     await readStream(again.body.getReader());
-                    break;
+                    // ★ 2026-12-30：重连的那条流也可能中途又断（没收到 done）——
+                    //   以前这里无条件 break，第一次重连失败就没机会再试 2/3 次了。
+                    if (sawDone) break;
                   }
                 } catch { /* 再试一次 */ }
               }
@@ -5079,8 +5150,8 @@ function menuIcon(name) {
           if (!summary.trim()) throw new Error('它没有给出摘要');
           const thread = newThread(session, `压缩 · ${String(current.title || '未命名').slice(0, 40)}`);
           thread.messages = [
-            { role: 'user', text: '（压缩上下文）把上面这段对话压成一份交接摘要。', tools: [] },
-            { role: 'assistant', text: summary.trim(), tools: [], done: true },
+            { id: makeMessageId('u'), role: 'user', text: '（压缩上下文）把上面这段对话压成一份交接摘要。', tools: [], ts: Date.now(), done: true },
+            { id: makeMessageId('a'), role: 'assistant', text: summary.trim(), tools: [], ts: Date.now() + 1, done: true },
           ];
           thread.updatedAt = Date.now();
           store.addThread(thread);
