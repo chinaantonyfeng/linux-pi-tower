@@ -11,6 +11,16 @@
 > `dsh-pi-tower`，本仓库是独立成型的 **Linux PI TOWER**（standalone 宿主，不依赖 DSH 客户端）。
 > 与 DeepSeek 官方无关联，也未获其背书。
 
+## 界面预览
+
+**主界面 —— 席位调度台**：左侧选席位（六个 CLI agent），中间一句话派活。
+
+![主界面：席位调度台](docs/screenshots/main.png)
+
+**模型枢纽**：一个本地网关收拢六家的模型与通道，渠道 / 模型池 / 席位令牌 / 用量看板都在这一页。
+
+![模型枢纽](docs/screenshots/hub.png)
+
 ---
 
 ## 一、它做什么
