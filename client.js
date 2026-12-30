@@ -5099,19 +5099,20 @@ function menuIcon(name) {
       };
 
       /**
-       * 压缩上下文（内部指令）：让当前这家把这段对话压成一份交接摘要，再开一条新会话
-       * 只带着摘要继续 —— 旧会话留在历史里。走的是聊天同一条 /chat 路由且不传 sessionId，
-       * 所以七家都能用；不改任何一家的配置，也不替它决定该留什么。
+       * 压缩上下文（内部指令）：让当前这家把这段对话压成一份交接摘要，追加在本会话末尾，
+       * 原对话保留在上方可回看；sessionId 换成压缩后的新 CLI 会话，下一轮带干净上下文继续。
+       * 走的是聊天同一条 /chat 路由且不传 sessionId，所以六家都能用；不改任何一家的配置。
        */
       const compactThread = async () => {
         const current = STORES[cli].get();
+        const threadKey = current.activeKey;
         if (current.busy) { setModelNote('正在运行，先停下再压缩'); return; }
         const transcript = current.messages
           .filter((message) => message.text)
           .map((message) => `${message.role === 'user' ? '我' : label(cli)}：${message.text}`)
           .join('\n\n');
         if (!transcript.trim()) { setModelNote('还没有对话可以压缩'); return; }
-        const prompt = '请把下面这段对话压缩成一份交接摘要，方便我开一条新会话接着干。'
+        const prompt = '请把下面这段对话压缩成一份交接摘要，方便我在当前会话里接着干。'
           + '只输出摘要本身，不要寒暄，也不要改动任何文件。必须包含：目标、已经做了什么、当前状态、'
           + '关键决定与原因、还没做的事、涉及的文件路径。看不清的地方写「未确认」，不要编。控制在 800 字以内。\n\n'
           + transcript;
@@ -5155,15 +5156,21 @@ function menuIcon(name) {
             }
           }
           if (!summary.trim()) throw new Error('它没有给出摘要');
-          const thread = newThread(session, `压缩 · ${String(current.title || '未命名').slice(0, 40)}`);
-          thread.messages = [
-            { id: makeMessageId('u'), role: 'user', text: '（压缩上下文）把上面这段对话压成一份交接摘要。', tools: [], ts: Date.now(), done: true },
-            { id: makeMessageId('a'), role: 'assistant', text: summary.trim(), tools: [], ts: Date.now() + 1, done: true },
-          ];
-          thread.updatedAt = Date.now();
-          store.addThread(thread);
-          setShowHistory(false);
-          setModelNote('已压缩：旧对话留在历史里，这一条只带摘要继续');
+          // ★ 2026-12-31：压缩上下文留在当前会话里 —— 不新开会话、不改 activeKey。
+          //   摘要以两条消息（用户指令 + 答复）追加到原会话末尾，原对话完整保留在
+          //   上面可以往回看；sessionId 换成压缩后的新 CLI 会话（摘要就是它的上下文），
+          //   下一轮继续时带着这份干净上下文跑。
+          const now = Date.now();
+          store.patchThreadByKey(threadKey, (target) => ({
+            ...target,
+            sessionId: session || target.sessionId || null,
+            messages: [
+              ...target.messages,
+              { id: makeMessageId('u'), role: 'user', text: '（压缩上下文）把上面这段对话压成一份交接摘要。', tools: [], ts: now, done: true },
+              { id: makeMessageId('a'), role: 'assistant', text: summary.trim(), tools: [], ts: now + 1, done: true },
+            ].slice(-200),
+          }));
+          setModelNote('已压缩：摘要追加在本会话末尾，原对话保留在上方，接着聊就行');
         } catch (error) {
           setModelNote(`压缩失败：${String(error?.message || error)}`);
         }
@@ -5275,7 +5282,7 @@ function menuIcon(name) {
       const plusItems = [
         { id: 'image', section: '添加', icon: 'image', label: '图片或视频', hint: '从电脑选文件；视频自动抽 3 帧', disabled: viewBusy, run: pickFiles },
         { id: 'arts', section: '添加', icon: 'box', label: '产物清单', hint: '这次对话交回来的文件', run: () => setShowArts(true) },
-        { id: 'compact', section: '指令', icon: 'compact', label: '压缩上下文', hint: '把这段对话压成一份摘要，开新会话接着干', disabled: busy || !messages.some((message) => message.text), run: () => { void compactThread(); } },
+        { id: 'compact', section: '指令', icon: 'compact', label: '压缩上下文', hint: '把这段对话压成一份摘要，留在本会话接着干', disabled: busy || !messages.some((message) => message.text), run: () => { void compactThread(); } },
         { id: 'new', section: '指令', icon: 'new', label: '新建对话', hint: '开一条新的，当前这条留在历史里', run: () => { store.startThread(); setShowHistory(false); } },
         { id: 'stop', section: '指令', icon: 'stop', label: '停止这一轮', hint: '它正在跑的那一轮', disabled: !busy, run: stop },
         { id: 'history', section: '指令', icon: 'history', label: '历史会话', hint: '本面板记录的对话', run: openHistory },
