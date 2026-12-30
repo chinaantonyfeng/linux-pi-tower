@@ -2999,7 +2999,13 @@ function menuIcon(name) {
       }, [models]);
       // 思考深度的档位：第一档「跟随 CLI 配置」+ 各 CLI 自己的档位；kimi 没有逐轮旗标时只有「跟随」。
       const levels = React.useMemo(() => ['', ...thinkingOptions], [thinkingOptions]);
-      const currentLevel = levels.includes(thinking) ? thinking : '';
+      // ★ 2026-12-30 统帅反馈：刷新后按钮已显示「思考 high」，点开滑块却停在「跟随 CLI」。
+      //   滑块要显示的是「当前生效的思考深度」—— 本轮临时值没设时要回落到席位默认
+      //   （defaultThinking），与发送时的取值优先级一致（thinking || defaultThinking）。
+      const effectiveThinking = levels.includes(thinking)
+        ? thinking
+        : (levels.includes(defaultThinking) ? defaultThinking : '');
+      const currentLevel = effectiveThinking;
       const idx = Math.max(0, levels.indexOf(currentLevel));
       const labelOf = (v) => (v === '' ? '跟随 CLI' : v);
       const shownModel = model || (defaultModel ? `默认（${defaultModel}）` : (models.current ? `默认（${models.current}）` : '默认'));
@@ -3026,8 +3032,9 @@ function menuIcon(name) {
       const doDefault = () => {
         const picked = model || defaultModel || models.current || '';
         if (!picked) { flash('还没有选中模型'); return; }
-        onSetDefault(picked, thinking || '');
-        flash(`已设为默认：${picked}${thinking ? ` · 思考 ${thinking}` : ' · 思考跟随 CLI'}`);
+        // 没设本轮临时值时把当前生效的（含席位默认）一并记成默认，避免点一次反而把默认清空
+        onSetDefault(picked, effectiveThinking);
+        flash(`已设为默认：${picked}${effectiveThinking ? ` · 思考 ${effectiveThinking}` : ' · 思考跟随 CLI'}`);
       };
       const style = anchor.above
         ? { left: anchor.left, bottom: anchor.bottom }
