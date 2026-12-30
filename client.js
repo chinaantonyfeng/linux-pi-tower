@@ -1088,6 +1088,9 @@ function menuIcon(name) {
     // never re-parsed.
     const INLINE_SOURCE = [
       '`[^`\\n]+`',
+      // ★ 2026-12-31：尖括号自动链接 `<https://…>`（Markdown 写法）—— 整段吃掉，
+      //   否则 < > 会当普通文字留在链接两边，看起来像网址写了两遍。
+      '<https?:\\/\\/[^\\s<>"\']+>',
       // 纯文本链接（不包在 []() 里的 http/https URL）也点得开。放在行内代码之后、
       // 其它强调之前：前面若是反引号包裹的代码，会先由代码 token 整体吃掉。
       'https?:\\/\\/[^\\s<>"\'）)】》，。；、]+',
@@ -1127,6 +1130,13 @@ function menuIcon(name) {
           nodes.push(h('strong', { key }, renderInline(token.slice(2, -2), key)));
         } else if (token.startsWith('~~')) {
           nodes.push(h('s', { key }, renderInline(token.slice(2, -2), key)));
+        } else if (token.startsWith('<http://') || token.startsWith('<https://')) {
+          // <https://…> 自动链接：只显示网址本身，丢掉尖括号。
+          const href = token.slice(1, -1);
+          nodes.push(h('a', {
+            key, href, target: '_blank', rel: 'noreferrer',
+            style: { color: 'inherit', textDecoration: 'underline', wordBreak: 'break-all' },
+          }, href));
         } else if (token.startsWith('http://') || token.startsWith('https://')) {
           nodes.push(h('a', {
             key, href: token, target: '_blank', rel: 'noreferrer',
