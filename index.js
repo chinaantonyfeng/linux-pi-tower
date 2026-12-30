@@ -1057,7 +1057,7 @@ function clipText(value, limit = 12000) {
  * @param send       panel event sink (`{kind, ...}`), same contract as the chat route
  * @param sendSession called with the session id (`mvs_…`) the run belongs to
  */
-export function createMcodeParser(send, sendSession = () => {}) {
+export function createMcodeParser(send, sendSession = () => {}, onTouched = () => {}) {
   /** item id -> { type, body }: streamed deltas, used only when nothing completed. */
   const streamed = new Map()
   /** Tool cards already emitted (a tool item reports started *and* completed). */
@@ -1088,6 +1088,7 @@ export function createMcodeParser(send, sendSession = () => {}) {
     if (id) toolsSent.add(id)
     const call = item.toolCall && typeof item.toolCall === 'object' ? item.toolCall : {}
     const input = call.input ?? item.input
+    if (input && typeof input === 'object') onTouched(input.filePath ?? input.file_path ?? input.path)
     let args = ''
     try { args = JSON.stringify(input ?? {}).slice(0, 6000) } catch { args = '' }
     send({
@@ -1301,10 +1302,25 @@ function collectModifiedFiles(cwd, sinceMs, limit = 12) {
 // （18:28–18:40）把追踪底账、角色状态卡、写手提示词等内部工作文件全当成「本轮产物」发了出去
 // （实测 10 条里 9 条是这类），把对话淹了。噪音口径（隐藏目录 / 状态账本 / 提示词 / 备份临时）
 // 与产物抽屉的列表共用 artifacts.js 的 isNoiseArtifactDir / isNoiseArtifactFile。
-export function collectTurnArtifacts(cwd, sinceMs, limit = 10) {
+export function collectTurnArtifacts(cwd, sinceMs, limit = 10, touched = []) {
   const out = []
   if (!cwd || !sinceMs) return out
   const started = sinceMs - 1500
+  // ★ 2026-12-31：本轮工具明确改过的文件（tool_use file_path / file_change 等）优先收进来。
+  //   以前只靠扫工作目录的 mtime：工作目录很大时（几十万条目录项），6000 次访问上限
+  //   根本走不到子目录，结果「本轮产物」永远是空的。
+  const seen = new Set()
+  for (const filePath of Array.isArray(touched) ? touched : []) {
+    if (!filePath || seen.has(filePath)) continue
+    seen.add(filePath)
+    try {
+      const stat = fs.statSync(filePath)
+      if (!stat.isFile() || stat.size === 0) continue
+      const info = classifyArtifact(filePath)
+      if (!info || stat.size > info.maxBytes) continue
+      out.push({ path: filePath, kind: info.kind, size: stat.size, mtime: Math.round(stat.mtimeMs) })
+    } catch { /* 文件已不存在：跳过 */ }
+  }
   let visited = 0
   const stack = [{ dir: cwd, depth: 0 }]
   while (stack.length && visited < 6000) {
@@ -1329,6 +1345,7 @@ export function collectTurnArtifacts(cwd, sinceMs, limit = 10) {
       if (isDeniedName(entry.name)) continue
       const info = classifyArtifact(full)
       if (!info || stat.size > info.maxBytes || stat.size === 0) continue
+      if (seen.has(full)) continue
       out.push({ path: full, kind: info.kind, size: stat.size, mtime: Math.round(stat.mtimeMs) })
     }
   }
@@ -2544,6 +2561,13 @@ export function apply(ctx, rawConfig = {}) {
       const prompt = String(body.prompt ?? '').trim()
       // 这一轮是从哪条面板会话发出的：/models 与 /steer、/stop 据此对号入座。
       const panelThreadKey = typeof body.threadKey === 'string' ? body.threadKey.trim().slice(0, 160) : ''
+      // ★ 2026-12-31：本轮工具动过的文件（按顺序记，供「本轮产物」优先纳入）。
+      const touchedFiles = new Set()
+      const noteTouched = (p) => {
+        if (typeof p !== 'string') return
+        const value = p.trim()
+        if (value && value.length < 500 && !value.includes('\n')) touchedFiles.add(value)
+      }
       // `/openui 问题` ⇒ 带官方 openui-lang 系统提示，要求模型只回 OpenUI Lang（试点）。
       const openuiMode = body.openui === true
       // 各 CLI 的身份/设定归它自己的配置（CLAUDE.md / AGENTS.md 等），派塔台只
@@ -3193,7 +3217,7 @@ export function apply(ctx, rawConfig = {}) {
       // mcode's stream-json is dispatched on `type` only (unknown types are
       // ignored), so it lives in its own parser instead of the shared branch
       // chain below — see createMcodeParser.
-      const mcodeParser = cli === 'mcode' ? createMcodeParser(send, sendSession) : null
+      const mcodeParser = cli === 'mcode' ? createMcodeParser(send, sendSession, noteTouched) : null
 
       /** Turn one JSON line into panel events. */
       const handleLine = (line) => {
@@ -3221,6 +3245,7 @@ export function apply(ctx, rawConfig = {}) {
           if (event.type === 'tool_use') {
             const input = part.state?.input ?? {}
             const file = input.filePath || input.path || ''
+            noteTouched(file)
             const detail = file || input.command || input.pattern || part.state?.title || ''
             send({ kind: 'tool', name: String(part.tool ?? 'tool'), detail: String(detail).slice(0, 200), args: (() => { try { return JSON.stringify(input).slice(0, 6000) } catch { return '' } })() })
             const patch = input.patch || part.state?.metadata?.diff
@@ -3262,6 +3287,7 @@ export function apply(ctx, rawConfig = {}) {
                 const fn = call?.function ?? {}
                 let parsedArgs = {}
                 try { parsedArgs = JSON.parse(String(fn.arguments ?? '{}')) } catch { parsedArgs = {} }
+                noteTouched(parsedArgs.file_path ?? parsedArgs.path ?? parsedArgs.filePath)
                 const detail = parsedArgs.command || parsedArgs.file_path || parsedArgs.path || parsedArgs.pattern || parsedArgs.description || ''
                 send({
                   kind: 'tool',
@@ -3378,6 +3404,7 @@ export function apply(ctx, rawConfig = {}) {
               }
               if (block.type === 'tool_use') {
                 const input = block.input ?? {}
+                noteTouched(input.file_path ?? input.notebook_path ?? input.path)
                 const detail = input.command ?? input.file_path ?? input.pattern ?? input.description ?? ''
                 // `args` carries the whole input (clipped): the panel needs it to
                 // draw native-looking cards — TodoWrite checklists, plan steps,
@@ -3457,7 +3484,7 @@ export function apply(ctx, rawConfig = {}) {
             }
             child.turnSettled = true
             try {
-              const made = collectTurnArtifacts(cwd, startedAt)
+              const made = collectTurnArtifacts(cwd, startedAt, 10, [...touchedFiles])
               if (made.length) send({ kind: 'artifacts', items: made })
             } catch { /* best effort: never fail the turn for this */ }
             stat.lastAt = Date.now()
@@ -3489,6 +3516,8 @@ export function apply(ctx, rawConfig = {}) {
             const listed = changeList
               .map((change) => String(change?.path ?? change?.file_path ?? ''))
               .filter(Boolean)
+            for (const change of changeList) noteTouched(change?.path ?? change?.file_path)
+            noteTouched(item.path ?? item.file_path)
             const file = String(item.path ?? item.file_path ?? listed.join(', '))
             send({ kind: 'tool', name: 'edit', detail: file.slice(0, 200) })
             // codex reports the applied change as a unified diff when it has one
@@ -3615,7 +3644,7 @@ export function apply(ctx, rawConfig = {}) {
         // 本轮产物（2026-12-16）：「交付物点开就能看」——这一轮在 agent 工作目录里新写/改过的文件
         // 自动作为卡片发给客户端（不必等 agent 在回答里写出绝对路径）。
         try {
-          const made = collectTurnArtifacts(cwd, startedAt)
+          const made = collectTurnArtifacts(cwd, startedAt, 10, [...touchedFiles])
           if (made.length) send({ kind: 'artifacts', items: made })
         } catch { /* best effort: never fail the turn for this */ }
         stat.lastAt = Date.now()

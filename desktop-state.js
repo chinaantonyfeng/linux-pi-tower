@@ -114,10 +114,27 @@ function contentMessageId(message) {
   return `hc-${hash.toString(36)}-${text.length.toString(36)}`
 }
 
+/**
+ * 2026-12-31：整段正文被追加了两遍（text === A + "\n\n" + A）。
+ * 成因：刷新页面后挂回那一轮的流（attachTurnStream）没有 seq 去重，同一条 text
+ * 事件应用了两次。前端已加去重；这里把历史数据折叠回一份（只在正好是两份时折叠）。
+ */
+function collapseDoubledText(raw) {
+  const text = typeof raw === 'string' ? raw : ''
+  if (text.length < 120) return text
+  for (const sep of ['\n\n', '\n']) {
+    const cut = (text.length - sep.length) / 2
+    if (Number.isInteger(cut) && cut > 0 && text.slice(0, cut) === text.slice(cut + sep.length)) {
+      return text.slice(0, cut)
+    }
+  }
+  return text
+}
+
 function sanitizeMessage(raw, cli, threadKey, index, imageBudget) {
   if (!raw || typeof raw !== 'object') return null
   const role = raw.role === 'assistant' ? 'assistant' : 'user'
-  const text = clip(typeof raw.text === 'string' ? raw.text : '', MAX_TEXT)
+  const text = clip(collapseDoubledText(typeof raw.text === 'string' ? raw.text : ''), MAX_TEXT)
   const id = typeof raw.id === 'string' && raw.id && !isGeneratedId(raw.id)
     ? raw.id.slice(0, 200)
     : contentMessageId({ role, text, thinking: typeof raw.thinking === 'string' ? raw.thinking : '', tools: Array.isArray(raw.tools) ? raw.tools : [] })
@@ -281,6 +298,10 @@ export function createDesktopStateStore({ filePath, log = () => {} } = {}) {
       if (!thread || !Array.isArray(thread.messages)) continue
       const before = thread.messages.length
       for (const message of thread.messages) {
+        if (message && typeof message.text === 'string') {
+          const fixed = collapseDoubledText(message.text)
+          if (fixed !== message.text) { message.text = fixed; loadedChanged = true }
+        }
         if (!message || !isGeneratedId(message.id)) continue
         const nextId = contentMessageId(message)
         if (message.id !== nextId) { message.id = nextId; loadedChanged = true }

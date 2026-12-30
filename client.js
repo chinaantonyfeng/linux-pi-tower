@@ -1082,118 +1082,397 @@ function menuIcon(name) {
   }, MENU_ICONS[name] || [])
 }
 
-    // Bold before italic, and every pair pattern is lazy with a "not this
-    // delimiter" guard so `**粗体里有 *斜体***` still matches as one bold run
-    // instead of stranding a star. Code spans come first so their contents are
-    // never re-parsed.
-    const INLINE_SOURCE = [
-      '`[^`\\n]+`',
-      // ★ 2026-12-31：尖括号自动链接 `<https://…>`（Markdown 写法）—— 整段吃掉，
-      //   否则 < > 会当普通文字留在链接两边，看起来像网址写了两遍。
-      '<https?:\\/\\/[^\\s<>"\']+>',
-      // 纯文本链接（不包在 []() 里的 http/https URL）也点得开。放在行内代码之后、
-      // 其它强调之前：前面若是反引号包裹的代码，会先由代码 token 整体吃掉。
-      'https?:\\/\\/[^\\s<>"\'）)】》，。；、]+',
-      '\\*\\*(?:(?!\\*\\*)[^\\n])*?\\*\\*',
-      '__(?:(?!__)[^\\n])*?__',
-      '~~(?:(?!~~)[^\\n])*?~~',
-      '\\*(?:(?!\\*)[^\\n])*?\\*',
-      // No single-underscore emphasis: it would eat `some_var_name`.
-      '\\[[^\\]\\n]+\\]\\([^)\\s]+\\)',
-    ].join('|');
-    /** Longest inline run this parser will format; beyond it the text is left alone. */
-    const INLINE_LIMIT = 4000;
+    // ── Markdown 渲染器（2026-12-31 重写：补齐 CLI 输出常见的写法）─────────────────
+    const INLINE_LIMIT = 100000;
 
-    function renderInline(text, keyBase) {
-      const nodes = [];
-      if (text.length > INLINE_LIMIT) return [text];
-      // A fresh matcher per call: nested emphasis recurses, and a shared /g/
-      // matcher would have its lastIndex clobbered by the inner call — which
-      // spins this loop forever and takes the whole renderer down.
-      const pattern = new RegExp(INLINE_SOURCE, 'g');
-      let cursor = 0;
-      let index = 0;
-      let match;
-      while ((match = pattern.exec(text)) !== null) {
-        if (match.index > cursor) nodes.push(text.slice(cursor, match.index));
-        const token = match[0];
-        const key = `${keyBase}-i${index++}`;
-        if (token[0] === '`') {
-          nodes.push(h('code', {
-            key,
-            style: {
-              fontFamily: MONO, fontSize: '12px', padding: '1px 4px', borderRadius: '4px',
-              background: 'rgba(237,237,237,0.18)',
-            },
-          }, token.slice(1, -1)));
-        } else if (token.startsWith('**') || token.startsWith('__')) {
-          nodes.push(h('strong', { key }, renderInline(token.slice(2, -2), key)));
-        } else if (token.startsWith('~~')) {
-          nodes.push(h('s', { key }, renderInline(token.slice(2, -2), key)));
-        } else if (token.startsWith('<http://') || token.startsWith('<https://')) {
-          // <https://…> 自动链接：只显示网址本身，丢掉尖括号。
-          const href = token.slice(1, -1);
-          nodes.push(h('a', {
-            key, href, target: '_blank', rel: 'noreferrer',
-            style: { color: 'inherit', textDecoration: 'underline', wordBreak: 'break-all' },
-          }, href));
-        } else if (token.startsWith('http://') || token.startsWith('https://')) {
-          nodes.push(h('a', {
-            key, href: token, target: '_blank', rel: 'noreferrer',
-            style: { color: 'inherit', textDecoration: 'underline', wordBreak: 'break-all' },
-          }, token));
-        } else if (token[0] === '[') {
-          const split = token.indexOf('](');
-          nodes.push(h('a', {
-            key, href: token.slice(split + 2, -1), target: '_blank', rel: 'noreferrer',
-            style: { color: 'inherit', textDecoration: 'underline' },
-          }, token.slice(1, split)));
-        } else {
-          nodes.push(h('em', { key }, renderInline(token.slice(1, -1), key)));
-        }
-        cursor = match.index + token.length;
+    const MD_ENTITIES = {
+      amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: '\u00a0',
+      copy: '©', reg: '®', trade: '™', hellip: '…', mdash: '—', ndash: '–',
+      laquo: '«', raquo: '»', ldquo: '“', rdquo: '”', lsquo: '‘', rsquo: '’',
+      times: '×', divide: '÷', plusmn: '±', deg: '°', middot: '·', bull: '•',
+      larr: '←', rarr: '→', uarr: '↑', darr: '↓', harr: '↔', check: '✓', cross: '✗',
+    };
+    const decodeEntities = (s) => s.replace(/&(#x?[0-9a-fA-F]+|[a-zA-Z][a-zA-Z0-9]+);/g, (whole, name) => {
+      if (name[0] === '#') {
+        const code = name[1] === 'x' || name[1] === 'X' ? parseInt(name.slice(2), 16) : parseInt(name.slice(1), 10);
+        return Number.isFinite(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : whole;
       }
-      if (cursor < text.length) nodes.push(text.slice(cursor));
+      const hit = MD_ENTITIES[name.toLowerCase()];
+      return hit !== undefined ? hit : whole;
+    });
+
+    const MD_INLINE_TAGS = {
+      b: 'strong', strong: 'strong', i: 'em', em: 'em', u: 'u', s: 's', strike: 's', del: 's',
+      ins: 'u', mark: 'mark', sup: 'sup', sub: 'sub', small: 'small', kbd: 'kbd', code: 'code',
+    };
+    const MD_ESCAPABLE = '\\`*_{}[]()#+-.!|~<>"\'$';
+    const mdSafeHref = (raw) => {
+      const href = String(raw || '').trim();
+      if (/^(https?:|mailto:|tel:|data:image\/|\/|\.{0,2}\/|#)/i.test(href)) return href;
+      return '';
+    };
+
+    /** 找强调闭合位置（*斜体* 的结尾）。内容不能以空白开头/结尾。找不到返回 -1。 */
+    function findEmphasisClose(text, from, delim) {
+      let idx = from;
+      while (idx < text.length) {
+        const hit = text.indexOf(delim, idx);
+        if (hit < 0) return -1;
+        if (hit > 0 && text[hit - 1] === '\\') { idx = hit + 1; continue; }
+        const content = text.slice(from, hit);
+        if (content && !/^\s/.test(content) && !/\s$/.test(content)) return hit;
+        idx = hit + 1;
+      }
+      return -1;
+    }
+
+    /** 读一个括起来的链接目标：start 指向 '(' 之后。支持平衡圆括号、<url>、可选标题。 */
+    function readLinkTarget(text, start) {
+      let i = start;
+      while (i < text.length && /\s/.test(text[i])) i += 1;
+      let href = '';
+      if (text[i] === '<') {
+        const close = text.indexOf('>', i + 1);
+        if (close < 0) return null;
+        href = text.slice(i + 1, close);
+        i = close + 1;
+      } else {
+        let depth = 0;
+        const begin = i;
+        for (; i < text.length; i += 1) {
+          const ch = text[i];
+          if (ch === '\\') { i += 1; continue; }
+          if (ch === '(') { depth += 1; continue; }
+          if (ch === ')') { if (depth === 0) break; depth -= 1; continue; }
+          if (/\s/.test(ch) && depth === 0) break;
+        }
+        href = text.slice(begin, i).replace(/\\([()])/g, '$1');
+      }
+      while (i < text.length && /\s/.test(text[i])) i += 1;
+      let title = '';
+      if (text[i] === '"' || text[i] === "'" || text[i] === '(') {
+        const quote = text[i] === '(' ? ')' : text[i];
+        const close = text.indexOf(quote, i + 1);
+        if (close > 0) { title = text.slice(i + 1, close); i = close + 1; }
+      }
+      while (i < text.length && /\s/.test(text[i])) i += 1;
+      if (text[i] !== ')') return null;
+      return { href, title, end: i };
+    }
+
+    /** 行内渲染：返回节点数组。ctx 带引用链接表 refs 与脚注 footnotes。 */
+    function renderInline(text, keyBase, ctx = {}) {
+      const source = String(text ?? '');
+      if (source.length > INLINE_LIMIT) return [source];
+      const nodes = [];
+      const linkStyle = { color: 'inherit', textDecoration: 'underline', wordBreak: 'break-all' };
+      const codeStyle = {
+        fontFamily: MONO, fontSize: '12px', padding: '1px 4px', borderRadius: '4px',
+        background: 'rgba(237,237,237,0.18)',
+      };
+      let i = 0;
+      let k = 0;
+      const key = () => `${keyBase}-i${k++}`;
+      const push = (node) => { if (node !== null && node !== undefined && node !== '') nodes.push(node); };
+
+      while (i < source.length) {
+        const ch = source[i];
+
+        // 反斜杠转义（含行尾反斜杠换行 = 硬换行）
+        if (ch === '\\') {
+          if (source[i + 1] === '\n') { push(h('br', { key: key() })); i += 2; continue; }
+          if (i + 1 < source.length && MD_ESCAPABLE.includes(source[i + 1])) {
+            push(source[i + 1]);
+            i += 2;
+            continue;
+          }
+        }
+
+        // 换行：行尾两空格 / 反斜杠 = 硬换行，否则软换行按一个空格（同浏览器默认）
+        if (ch === '\n') {
+          if (/ {2,}$/.test(source.slice(Math.max(0, i - 2), i))) {
+            push(h('br', { key: key() }));
+          } else if (i > 0 && source[i - 1] !== ' ') {
+            push(' ');
+          }
+          i += 1;
+          continue;
+        }
+
+        // 行内代码：成串反引号配对（`` a `b` c ``）
+        if (ch === '`') {
+          let run = 1;
+          while (source[i + run] === '`') run += 1;
+          const fence = '`'.repeat(run);
+          let close = i + run;
+          let found = -1;
+          while ((close = source.indexOf(fence, close)) >= 0) {
+            const before = source[close - 1];
+            const after = source[close + run];
+            if (before !== '`' && after !== '`') { found = close; break; }
+            close += run;
+          }
+          if (found >= 0) {
+            let code = source.slice(i + run, found);
+            if (/^ .* $/.test(code) && !/^ $/.test(code)) code = code.slice(1, -1);
+            push(h('code', { key: key(), style: codeStyle }, code));
+            i = found + run;
+            continue;
+          }
+          push(fence);
+          i += run;
+          continue;
+        }
+
+        // 图片 ![alt](src)
+        if (ch === '!' && source[i + 1] === '[') {
+          const altClose = source.indexOf(']', i + 2);
+          if (altClose > 0 && source[altClose + 1] === '(') {
+            const target = readLinkTarget(source, altClose + 2);
+            if (target) {
+              const src = mdSafeHref(target.href);
+              if (src) {
+                push(h('img', {
+                  key: key(), src, alt: source.slice(i + 2, altClose), title: target.title || undefined,
+                  loading: 'lazy',
+                  style: { maxWidth: '100%', borderRadius: '6px', display: 'block', margin: '4px 0' },
+                }));
+                i = target.end + 1;
+                continue;
+              }
+            }
+          }
+          push('!');
+          i += 1;
+          continue;
+        }
+
+        // 脚注引用 [^1] / 链接 [文字](url) / [文字][ref] / [ref]
+        if (ch === '[') {
+          if (source[i + 1] === '^') {
+            const close = source.indexOf(']', i + 2);
+            if (close > 0) {
+              const id = source.slice(i + 2, close).trim();
+              const def = ctx.footnotes?.get(id);
+              push(h('sup', {
+                key: key(), title: def || `脚注 ${id}`,
+                style: { fontSize: '10px', padding: '0 2px', color: FAINT },
+              }, `[${id}]`));
+              i = close + 1;
+              continue;
+            }
+          }
+          const close = source.indexOf(']', i + 1);
+          if (close > 0) {
+            const label = source.slice(i + 1, close);
+            if (source[close + 1] === '(') {
+              const target = readLinkTarget(source, close + 2);
+              if (target) {
+                const href = mdSafeHref(target.href);
+                if (href) {
+                  push(h('a', {
+                    key: key(), href, title: target.title || undefined, target: '_blank', rel: 'noreferrer',
+                    style: linkStyle,
+                  }, renderInline(label, key(), ctx)));
+                } else {
+                  push(renderInline(label, key(), ctx));
+                }
+                i = target.end + 1;
+                continue;
+              }
+            }
+            let refId = null;
+            let end = close + 1;
+            if (source[close + 1] === '[') {
+              const close2 = source.indexOf(']', close + 2);
+              if (close2 > 0) {
+                refId = source.slice(close + 2, close2) || label;
+                end = close2 + 1;
+              }
+            } else if (ctx.refs?.has(label.trim().toLowerCase())) {
+              refId = label;
+            }
+            if (refId !== null && ctx.refs?.has(refId.trim().toLowerCase())) {
+              const def = ctx.refs.get(refId.trim().toLowerCase());
+              const href = mdSafeHref(def.href);
+              push(h('a', {
+                key: key(), href, title: def.title || undefined, target: '_blank', rel: 'noreferrer',
+                style: linkStyle,
+              }, renderInline(label, key(), ctx)));
+              i = end;
+              continue;
+            }
+          }
+          push('[');
+          i += 1;
+          continue;
+        }
+
+        // 自动链接 <https://…>、<user@host> 与行内 HTML 标签（<br>、<b>…</b> 等）
+        if (ch === '<') {
+          const close = source.indexOf('>', i + 1);
+          if (close > i + 1 && close - i < 256) {
+            const inner = source.slice(i + 1, close);
+            if (/^[a-zA-Z][a-zA-Z0-9+.-]{1,20}:[^\s<>]+$/.test(inner)) {
+              push(h('a', {
+                key: key(), href: inner, target: '_blank', rel: 'noreferrer', style: linkStyle,
+              }, inner));
+              i = close + 1;
+              continue;
+            }
+            if (/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(inner)) {
+              push(h('a', {
+                key: key(), href: `mailto:${inner}`, target: '_blank', rel: 'noreferrer', style: linkStyle,
+              }, inner));
+              i = close + 1;
+              continue;
+            }
+            const tagMatch = inner.match(/^(\/?)([a-zA-Z][a-zA-Z0-9-]*)(\s[^<>]*)?(\/?)$/);
+            if (tagMatch) {
+              const closing = tagMatch[1] === '/';
+              const name = tagMatch[2].toLowerCase();
+              if (name === 'br') { push(h('br', { key: key() })); i = close + 1; continue; }
+              if (name === 'hr') {
+                push(h('hr', { key: key(), style: { border: 'none', borderTop: RULE, margin: '10px 0' } }));
+                i = close + 1;
+                continue;
+              }
+              const mapped = MD_INLINE_TAGS[name];
+              if (mapped && !closing && !tagMatch[4]) {
+                const closeTag = new RegExp(`</${name}\\s*>`, 'i').exec(source.slice(close + 1));
+                if (closeTag) {
+                  const innerText = source.slice(close + 1, close + 1 + closeTag.index);
+                  const props = { key: key() };
+                  if (mapped === 'code') props.style = codeStyle;
+                  push(h(mapped, props, renderInline(innerText, props.key, ctx)));
+                  i = close + 1 + closeTag.index + closeTag[0].length;
+                  continue;
+                }
+              }
+            }
+          }
+          push('<');
+          i += 1;
+          continue;
+        }
+
+        // 强调：**粗**、__粗__、~~删~~、*斜*、_斜_（_ 要词边界，避免 some_var_name 与 2 * 3 * 4）
+        if (ch === '*' || ch === '_' || ch === '~') {
+          let run = 1;
+          while (source[i + run] === ch) run += 1;
+          const delim = ch.repeat(run >= 2 ? 2 : 1);
+          const before = i > 0 ? source[i - 1] : ' ';
+          const wordOk = ch !== '_' || !/[A-Za-z0-9_]/.test(before);
+          // `*` 后面紧跟空白 / 逗号的不是强调（如 2 * 3 * 4）
+          const next = source[i + delim.length] || '';
+          const openOk = wordOk && next && !/\s/.test(next) && !(ch === '~' && delim.length === 1);
+          if (openOk) {
+            const closeAt = findEmphasisClose(source, i + delim.length, delim);
+            if (closeAt > i + delim.length) {
+              const afterClose = source[closeAt + delim.length] || ' ';
+              const closeOk = ch !== '_' || !/[A-Za-z0-9_]/.test(afterClose);
+              if (closeOk) {
+                const tag = delim.length === 2 ? (ch === '~' ? 's' : 'strong') : (ch === '~' ? 's' : 'em');
+                push(h(tag, { key: key() }, renderInline(source.slice(i + delim.length, closeAt), key(), ctx)));
+                i = closeAt + delim.length;
+                continue;
+              }
+            }
+          }
+          push(ch.repeat(run));
+          i += run;
+          continue;
+        }
+
+        // HTML 实体
+        if (ch === '&') {
+          const m = /^&(#x?[0-9a-fA-F]+|[a-zA-Z][a-zA-Z0-9]+);/.exec(source.slice(i, i + 14));
+          if (m) {
+            push(decodeEntities(m[0]));
+            i += m[0].length;
+            continue;
+          }
+          push('&');
+          i += 1;
+          continue;
+        }
+
+        // 裸 URL
+        if ((ch === 'h' || ch === 'H') && /^https?:\/\/[^\s<>"']+/i.test(source.slice(i))) {
+          const m = /^https?:\/\/[^\s<>"'）)】》，。；、]+/i.exec(source.slice(i));
+          let url = m ? m[0] : '';
+          const tail = url.match(/[.,;:!?。，；：！？]+$/);
+          if (tail) url = url.slice(0, -tail[0].length);
+          push(h('a', { key: key(), href: url, target: '_blank', rel: 'noreferrer', style: linkStyle }, url));
+          i += url.length;
+          continue;
+        }
+
+        // 普通字符：一次吞到下一个特殊字符
+        let j = i + 1;
+        while (j < source.length) {
+          const c = source[j];
+          if ('\\`![]<*_~&\n'.includes(c)) break;
+          if ((c === 'h' || c === 'H') && /^https?:\/\//i.test(source.slice(j))) break;
+          j += 1;
+        }
+        push(source.slice(i, j));
+        i = j;
+      }
       return nodes;
     }
 
-    const splitRow = (line) => line.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map((cell) => cell.trim());    const isSeparatorRow = (line) => typeof line === 'string' && /\|/.test(line) && /^[\s:|-]+$/.test(line)
-      && /-/.test(line) && splitRow(line).every((cell) => /^:?-+:?$/.test(cell));
-    const alignsOf = (line) => splitRow(line).map((cell) => (/^:-+:$/.test(cell)
+
+    /** 表格：按未转义、且不在行内代码里的 | 切分。 */
+    function splitTableRow(line) {
+      const text = String(line).trim().replace(/^\|/, '').replace(/\|$/, '');
+      const cells = [];
+      let cur = '';
+      let inCode = false;
+      for (let i = 0; i < text.length; i += 1) {
+        const ch = text[i];
+        if (ch === '\\' && text[i + 1] === '|') { cur += '|'; i += 1; continue; }
+        if (ch === '`') { inCode = !inCode; cur += ch; continue; }
+        if (ch === '|' && !inCode) { cells.push(cur.trim()); cur = ''; continue; }
+        cur += ch;
+      }
+      cells.push(cur.trim());
+      return cells;
+    }
+    const isTableSeparator = (line) => typeof line === 'string' && /\|/.test(line)
+      && /^[\s:|-]+$/.test(line) && /-/.test(line)
+      && splitTableRow(line).every((cell) => /^:?-+:?$/.test(cell));
+    const tableAlignsOf = (line) => splitTableRow(line).map((cell) => (/^:-+:$/.test(cell)
       ? 'center' : /-+:$/.test(cell) ? 'right' : 'left'));
 
-    /** 代码块：右上角带「复制」，比手动拖选整段代码方便。 */
-    function CodeBlock({ text, lang }) {
-      const [note, setNote] = React.useState('');
-      const timerRef = React.useRef(null);
-      React.useEffect(() => () => { if (timerRef.current) clearTimeout(timerRef.current); }, []);
-      const copy = (event) => {
-        if (event) event.stopPropagation();
-        const done = (message) => {
-          setNote(message);
-          if (timerRef.current) clearTimeout(timerRef.current);
-          timerRef.current = setTimeout(() => setNote(''), 1600);
-        };
-        try {
-          copyText(text).then((ok) => done(ok ? '已复制' : '复制失败'));
-        } catch { done('复制失败'); }
-      };
-      return h('div', { className: 'ap-code' },
-        lang ? h('div', { className: 'ap-code-lang' }, lang) : null,
-        h('button', {
-          type: 'button',
-          className: `ap-code-copy${note === '已复制' ? ' is-done' : ''}`,
-          onClick: copy,
-          title: '复制这段代码',
-          'aria-label': '复制代码',
-        }, note || '复制'),
-        h('pre', {
-          style: {
-            padding: '8px 10px', borderRadius: '6px', overflowX: 'auto',
-            background: 'rgba(237,237,237,0.14)', border: RULE,
-            fontFamily: MONO, fontSize: '12px', lineHeight: '18px',
-          },
-        }, h('code', { style: { fontFamily: 'inherit' } }, text)));
+    /** 把整篇文本里的引用式链接定义与脚注定义摘出来（返回清洗后的行）。 */
+    function extractDefinitions(lines) {
+      const refs = new Map();
+      const footnotes = new Map();
+      const kept = [];
+      for (let i = 0; i < lines.length; i += 1) {
+        const line = lines[i];
+        const footnote = line.match(/^\[\^([^\]\s]+)\]:\s*(.*)$/);
+        if (footnote) {
+          const body = [footnote[2]];
+          let j = i + 1;
+          while (j < lines.length && (/^\s{2,}\S/.test(lines[j]) || !lines[j].trim())) {
+            if (!lines[j].trim() && !(lines[j + 1] && /^\s{2,}\S/.test(lines[j + 1]))) break;
+            body.push(lines[j].trim());
+            j += 1;
+          }
+          footnotes.set(footnote[1], body.join(' ').trim());
+          i = j - 1;
+          continue;
+        }
+        const ref = line.match(/^\s{0,3}\[([^\]^][^\]]*)\]:\s*(\S+)(?:\s+["'(]([^"')]*)["')])?\s*$/);
+        if (ref) {
+          refs.set(ref[1].trim().toLowerCase(), { href: ref[2].replace(/^<|>$/g, ''), title: ref[3] || '' });
+          continue;
+        }
+        kept.push(line);
+      }
+      return { refs, footnotes, lines: kept };
     }
 
     function renderMarkdown(source) {
@@ -1205,17 +1484,42 @@ function menuIcon(name) {
           style: { margin: 0, whiteSpace: 'pre-wrap', fontFamily: MONO, fontSize: '12px' },
         }, text.slice(0, 200000))];
       }
-      const lines = text.split('\n');
+      const defs = extractDefinitions(text.split('\n'));
+      const lines = defs.lines;
+      const ctx = { refs: defs.refs, footnotes: defs.footnotes };
+
+      const fenceOf = (line) => {
+        const m = line.match(/^(\s{0,3})(`{3,}|~{3,})\s*([^`\s]*)\s*$/);
+        if (!m) return null;
+        return { indent: m[1].length, marker: m[2], lang: (m[3] || '').trim() };
+      };
+      const headingOf = (line) => {
+        const atx = line.match(/^\s{0,3}(#{1,6})(?:\s+(.*?))?\s*#*\s*$/);
+        if (atx) return { level: atx[1].length, text: atx[2] || '' };
+        return null;
+      };
+      const isHr = (line) => /^\s{0,3}([-*_])(?:\s*\1){2,}\s*$/.test(line);
+      const isSetext = (index) => index + 1 < lines.length && lines[index].trim()
+        && /^\s{0,3}(=+|-+)\s*$/.test(lines[index + 1])
+        && !headingOf(lines[index]) && !/^\s*([-*+]|\d+[.)])\s+/.test(lines[index]);
+      const isQuote = (line) => /^\s{0,3}>/.test(line);
+      const isListItem = (line) => /^(\s*)([-*+]|\d+[.)])\s+(.*)$/.test(line);
+      const isTableAt = (index) => /\|/.test(lines[index] || '') && isTableSeparator(lines[index + 1]);
+      const isIndentedCode = (line) => /^( {4}|\t)\S/.test(line);
+
       const startsBlock = (index) => {
         const line = lines[index];
-        if (/^\s*```/.test(line)) return true;
-        if (/^#{1,6}\s+/.test(line)) return true;
-        if (/^\s*([-*_])\1{2,}\s*$/.test(line)) return true;
-        if (/^\s*>/.test(line)) return true;
-        if (/^\s*([-*+]|\d+[.)])\s+/.test(line)) return true;
-        if (/\|/.test(line) && isSeparatorRow(lines[index + 1])) return true;
+        if (line === undefined) return true;
+        if (fenceOf(line)) return true;
+        if (headingOf(line)) return true;
+        if (isHr(line)) return true;
+        if (isQuote(line)) return true;
+        if (isListItem(line)) return true;
+        if (isTableAt(index)) return true;
+        if (isSetext(index)) return true;
         return false;
       };
+
       const cellStyle = (header, align) => ({
         border: RULE, padding: '4px 8px', textAlign: align || 'left', verticalAlign: 'top',
         ...(header ? { fontWeight: 600, background: 'rgba(237,237,237,0.12)', whiteSpace: 'nowrap' } : null),
@@ -1224,115 +1528,170 @@ function menuIcon(name) {
       const blocks = [];
       let index = 0;
       let key = 0;
+      const blockKey = () => `b${key++}`;
+
       while (index < lines.length) {
         if (blocks.length > 600) {
           blocks.push(h('p', { key: 'truncated', style: { margin: 0, color: FAINT } }, '…（内容过长，其余已折叠）'));
           break;
         }
         const line = lines[index];
-        if (!line.trim()) { index++; continue; }
+        if (!line.trim()) { index += 1; continue; }
 
-        const fence = line.match(/^\s*```\s*([A-Za-z0-9_+.#-]*)/);
-        if (fence) {
-          const lang = (fence[1] || '').trim();
+        // 缩进代码块（4 空格 / Tab）
+        if (isIndentedCode(line)) {
           const body = [];
-          index++;
-          while (index < lines.length && !/^\s*```/.test(lines[index])) { body.push(lines[index]); index++; }
-          index++;
-          blocks.push(h(CodeBlock, { key: `b${key++}`, text: body.join('\n'), lang }));
+          while (index < lines.length && (isIndentedCode(lines[index]) || !lines[index].trim())) {
+            body.push(lines[index].replace(/^( {4}|\t)/, ''));
+            index += 1;
+          }
+          while (body.length && !body[body.length - 1].trim()) body.pop();
+          blocks.push(h(CodeBlock, { key: blockKey(), text: body.join('\n'), lang: '' }));
           continue;
         }
 
-        const heading = line.match(/^(#{1,6})\s+(.*)$/);
+        // 围栏代码块（``` 或 ~~~，3 个以上；内容里的同种围栏按长度配对）
+        const fence = fenceOf(line);
+        if (fence) {
+          const markerChar = fence.marker[0];
+          const markerLen = fence.marker.length;
+          const closeRe = new RegExp(`^\\s{0,3}${markerChar === '`' ? '`' : '~'}{${markerLen},}\\s*$`);
+          const body = [];
+          index += 1;
+          while (index < lines.length && !closeRe.test(lines[index])) {
+            body.push(fence.indent ? lines[index].replace(new RegExp(`^ {0,${fence.indent}}`), '') : lines[index]);
+            index += 1;
+          }
+          index += 1; // 吃掉闭合行
+          blocks.push(h(CodeBlock, { key: blockKey(), text: body.join('\n'), lang: fence.lang }));
+          continue;
+        }
+
+        // ATX 标题
+        const heading = headingOf(line);
         if (heading) {
-          const level = Math.min(heading[1].length + 2, 6);
+          const level = Math.min(heading.level + 2, 6);
           blocks.push(h(`h${level}`, {
-            key: `b${key}`,
+            key: blockKey(),
             style: { margin: '10px 0 6px', fontSize: level <= 3 ? '15px' : '14px', fontWeight: 700 },
-          }, renderInline(heading[2], `b${key++}`)));
-          index++;
+          }, renderInline(heading.text, `b${key - 1}`, ctx)));
+          index += 1;
           continue;
         }
 
-        if (/^\s*([-*_])\1{2,}\s*$/.test(line)) {
-          blocks.push(h('hr', { key: `b${key++}`, style: { border: 'none', borderTop: RULE, margin: '10px 0' } }));
-          index++;
+        // Setext 标题（下一行 === / ---）
+        if (isSetext(index)) {
+          const level = /^\s{0,3}=+/.test(lines[index + 1]) ? 3 : 4;
+          blocks.push(h(`h${level}`, {
+            key: blockKey(),
+            style: { margin: '10px 0 6px', fontSize: level <= 3 ? '15px' : '14px', fontWeight: 700 },
+          }, renderInline(line.trim(), `b${key - 1}`, ctx)));
+          index += 2;
           continue;
         }
 
-        if (/\|/.test(line) && isSeparatorRow(lines[index + 1])) {
-          const head = splitRow(line);
-          const aligns = alignsOf(lines[index + 1]);
+        // 分隔线
+        if (isHr(line)) {
+          blocks.push(h('hr', { key: blockKey(), style: { border: 'none', borderTop: RULE, margin: '10px 0' } }));
+          index += 1;
+          continue;
+        }
+
+        // 表格
+        if (isTableAt(index)) {
+          const head = splitTableRow(line);
+          const aligns = tableAlignsOf(lines[index + 1]);
           index += 2;
           const rows = [];
           while (index < lines.length && lines[index].trim() && /\|/.test(lines[index])) {
-            rows.push(splitRow(lines[index]));
-            index++;
+            rows.push(splitTableRow(lines[index]));
+            index += 1;
           }
-          const tableKey = `b${key++}`;
+          const tableKey = blockKey();
           blocks.push(h('div', { key: tableKey, style: { overflowX: 'auto', margin: '0 0 8px' } },
             h('table', { style: { borderCollapse: 'collapse', fontSize: '12px', minWidth: '100%' } },
               h('thead', null, h('tr', null, head.map((cell, cellIndex) => h('th', {
                 key: cellIndex, style: cellStyle(true, aligns[cellIndex]),
-              }, renderInline(cell, `${tableKey}-h${cellIndex}`))))),
+              }, renderInline(cell, `${tableKey}-h${cellIndex}`, ctx))))),
               h('tbody', null, rows.map((row, rowIndex) => h('tr', { key: rowIndex },
                 row.map((cell, cellIndex) => h('td', {
                   key: cellIndex, style: cellStyle(false, aligns[cellIndex]),
-                }, renderInline(cell, `${tableKey}-${rowIndex}-${cellIndex}`)))))))));
+                }, renderInline(cell, `${tableKey}-${rowIndex}-${cellIndex}`, ctx)))))))));
           continue;
         }
 
-        if (/^\s*>/.test(line)) {
+        // 引用（可嵌套）
+        if (isQuote(line)) {
           const body = [];
-          while (index < lines.length && /^\s*>/.test(lines[index])) {
-            body.push(lines[index].replace(/^\s*>\s?/, ''));
-            index++;
+          while (index < lines.length && isQuote(lines[index])) {
+            body.push(lines[index].replace(/^\s{0,3}>\s?/, ''));
+            index += 1;
           }
           blocks.push(h('blockquote', {
-            key: `b${key++}`,
+            key: blockKey(),
             style: { margin: '0 0 8px', paddingLeft: '10px', borderLeft: `3px solid ${FAINT}`, color: FAINT },
           }, renderMarkdown(body.join('\n'))));
           continue;
         }
 
-        if (/^\s*([-*+]|\d+[.)])\s+/.test(line)) {
-          const items = [];
+        // 列表（有序 / 无序 / 嵌套 / 任务列表 / 列表内的段落与代码块）
+        if (isListItem(line)) {
+          const listKey = blockKey();
+          const root = { children: [] };
+          const stack = [{ indent: -1, node: root }];
+          let ordered = null;
           while (index < lines.length) {
             const cur = lines[index];
-            if (!cur.trim()) break;
+            if (!cur.trim()) {
+              // 空行之后还跟着列表项 / 缩进续行才继续
+              const nxt = lines[index + 1];
+              if (nxt && (isListItem(nxt) || /^\s{2,}\S/.test(nxt))) { index += 1; continue; }
+              break;
+            }
             const itemMatch = cur.match(/^(\s*)([-*+]|\d+[.)])\s+(.*)$/);
             if (itemMatch) {
-              items.push({
-                indent: itemMatch[1].length,
-                ordered: /^\d/.test(itemMatch[2]),
-                text: itemMatch[3],
-              });
-              index++;
+              const indent = itemMatch[1].length;
+              const isOrdered = /^\d/.test(itemMatch[2]);
+              // 同一层级上「有序 ↔ 无序」切换 = 新开一个列表
+              if (ordered !== null && isOrdered !== ordered) break;
+              if (ordered === null) ordered = isOrdered;
+              while (stack.length > 1 && stack[stack.length - 1].indent >= indent) stack.pop();
+              const taskMatch = itemMatch[3].match(/^\[([ xX])\]\s*(.*)$/);
+              const node = {
+                ordered: isOrdered,
+                text: taskMatch ? taskMatch[2] : itemMatch[3],
+                indent,
+                task: taskMatch ? /x/i.test(taskMatch[1]) : null,
+                children: [],
+              };
+              stack[stack.length - 1].node.children.push(node);
+              stack.push({ indent, node });
+              index += 1;
               continue;
             }
-            // 缩进的续行（上一项接着写的一段文字）
-            if (/^\s+/.test(cur) && items.length) {
-              items[items.length - 1].text += '\n' + cur.trim();
-              index++;
+            // 列表项内的续行 / 段落 / 围栏代码块（缩进属于上一项）
+            const fenceIn = fenceOf(cur);
+            if (fenceIn) {
+              const body = [];
+              const markerChar = fenceIn.marker[0];
+              const markerLen = fenceIn.marker.length;
+              const closeRe = new RegExp(`^\\s*${markerChar === '`' ? '`' : '~'}{${markerLen},}\\s*$`);
+              index += 1;
+              while (index < lines.length && !closeRe.test(lines[index])) { body.push(lines[index].trim()); index += 1; }
+              index += 1;
+              stack[stack.length - 1].node.extra = [
+                ...(stack[stack.length - 1].node.extra || []),
+                { type: 'code', lang: fenceIn.lang, text: body.join('\n') },
+              ];
+              continue;
+            }
+            if (/^\s+\S/.test(cur)) {
+              const node = stack[stack.length - 1].node;
+              node.extra = [...(node.extra || []), { type: 'text', text: cur.trim() }];
+              index += 1;
               continue;
             }
             break;
-          }
-          const listKey = `b${key++}`;
-          // 按缩进建层级：支持嵌套子列表 + 任务列表（`- [ ] / - [x]`）
-          const root = { children: [] };
-          const stack = [{ indent: -1, node: root }];
-          for (const item of items) {
-            while (stack.length > 1 && stack[stack.length - 1].indent >= item.indent) stack.pop();
-            const taskMatch = item.text.match(/^\[([ xX])\]\s*(.*)$/);
-            const node = {
-              ordered: item.ordered,
-              text: taskMatch ? taskMatch[2] : item.text,
-              task: taskMatch ? /x/i.test(taskMatch[1]) : null,
-              children: [],
-            };
-            stack[stack.length - 1].node.children.push(node);
-            stack.push({ indent: item.indent, node });
           }
           const renderNodes = (nodes, nodeKey) => h(nodes[0]?.ordered ? 'ol' : 'ul', {
             key: nodeKey, style: { margin: '0 0 8px', paddingLeft: '20px' },
@@ -1342,20 +1701,25 @@ function menuIcon(name) {
             node.task !== null
               ? h('span', { style: { marginRight: '6px', opacity: node.task ? 1 : 0.55 } }, node.task ? '☑' : '☐')
               : null,
-            renderInline(node.text, `${nodeKey}-${nodeIndex}`),
+            renderInline(node.text, `${nodeKey}-${nodeIndex}`, ctx),
+            (node.extra || []).map((part, partIndex) => (part.type === 'code'
+              ? h(CodeBlock, { key: `${nodeKey}-${nodeIndex}-c${partIndex}`, text: part.text, lang: part.lang })
+              : h('div', { key: `${nodeKey}-${nodeIndex}-t${partIndex}`, style: { marginTop: 2 } },
+                renderInline(part.text, `${nodeKey}-${nodeIndex}-t${partIndex}`, ctx)))),
             node.children.length ? renderNodes(node.children, `${nodeKey}-${nodeIndex}-sub`) : null)));
           blocks.push(renderNodes(root.children, listKey));
           continue;
         }
 
+        // 段落
         const paragraph = [];
-        while (index < lines.length && lines[index].trim() && !startsBlock(index)) {
+        while (index < lines.length && lines[index].trim() && !(paragraph.length && startsBlock(index))) {
           paragraph.push(lines[index]);
-          index++;
+          index += 1;
         }
-        const paragraphKey = `b${key++}`;
+        const paragraphKey = blockKey();
         blocks.push(h('p', { key: paragraphKey, style: { margin: '0 0 8px' } },
-          renderInline(paragraph.join('\n'), paragraphKey)));
+          renderInline(paragraph.join('\n'), paragraphKey, ctx)));
       }
       return blocks;
     }
@@ -4551,9 +4915,22 @@ function menuIcon(name) {
        * 断线重连的 /chat-stream、以及刷新页面后接回的那条流，都走这一个入口）。
        * 返回 true 表示这一轮收到了 done。
        */
+      // ★ 2026-12-31：同一 seq 的事件只能应用一次 —— 以前 /chat 主流的 applyEvent 有
+      //   lastSeq 去重，但「刷新页面后挂回」的 attachTurnStream 直接调 applyPanelEvent，
+      //   没有任何去重；重连/挂回撞上同一条 text 事件就会把整段答复追加第二遍
+      //   （实测 02:19、02:29 两条答复都是 A + "\n\n" + A 的翻倍文本）。
+      //   去重表按会话线程记，只留最近 4000 个 seq。
+      const appliedSeqByThread = new Map();
       const applyPanelEvent = (threadKey, event) => {
         if (!event || typeof event !== 'object') return false;
         if (event.kind === 'turn') return false;
+        if (Number.isFinite(event.seq)) {
+          let seen = appliedSeqByThread.get(threadKey);
+          if (!seen) { seen = new Set(); appliedSeqByThread.set(threadKey, seen); }
+          if (seen.has(event.seq)) return false;
+          seen.add(event.seq);
+          if (seen.size > 4000) seen.clear();
+        }
         const patchTurn = (fn) => patchLastIn(threadKey, fn);
         let finished = false;
         try {
@@ -4565,10 +4942,15 @@ function menuIcon(name) {
               if (lifted && thinking.trim() === lifted) thinking = '';
               else if (lifted && thinking.endsWith(lifted)) thinking = thinking.slice(0, -lifted.length).trim();
             }
+            const next = String(event.text ?? '');
+            // 同一段正文再来一次（重连补发 / CLI 重复事件）不再追加第二遍
+            if (next && (message.text === next || (message.text || '').endsWith(`\n\n${next}`))) {
+              return { ...message, thinking };
+            }
             return {
               ...message,
               thinking,
-              text: message.text ? `${message.text}\n\n${event.text}` : event.text,
+              text: message.text ? `${message.text}\n\n${next}` : next,
             };
           });
           else if (event.kind === 'tool') patchTurn((message) => {
