@@ -836,11 +836,26 @@ export function createFeishuIm(options = {}) {
     return next
   }
 
-  async function waitForIdle(cli) {
+  /**
+   * ★ 2026-12-31：改成「按会话线程等」+ 不再 15 分钟就放弃。
+   *   以前只看整席 isBusy(cli)，同席另一条会话在跑也要干等；等超 15 分钟直接放弃，
+   *   用户发来的飞书消息最后只收到一句失败。现在：
+   *   - 只等「飞书要写的那条线程」的上一轮（服务端按 threadKey 分槽）；
+   *   - 一直等，不设上限（每 2 秒看一次，服务端一轮结束后立刻续上同一 session）；
+   *   - 等超过 4 秒时给飞书回一句「排队中」，让用户知道不是没收到。
+   */
+  async function waitForIdle(cli, threadKey, notify) {
+    if (typeof options.isBusy !== 'function') return
     let waited = 0
-    while (typeof options.isBusy === 'function' && options.isBusy(cli) && waited < 15 * 60 * 1000) {
+    let told = false
+    const CAP = 2 * 60 * 60 * 1000 // 兜底 2 小时，防止一个挂死的进程让队列永远等下去
+    while (options.isBusy(cli, threadKey) && waited < CAP) {
       await sleep(1000)
       waited += 1000
+      if (!told && waited >= 4000) {
+        told = true
+        try { if (typeof notify === 'function') await notify() } catch { /* 提示发不出不影响排队 */ }
+      }
     }
     if (waited > 0) await sleep(700) // 给电脑端把本轮结束的 sessionId/消息同步到服务端
   }
@@ -852,7 +867,10 @@ export function createFeishuIm(options = {}) {
     let result = { text: '', errors: [], sessionId: null, tools: [], usage: null, doneCode: null }
     try {
       for (let attempt = 0; attempt < 4; attempt += 1) {
-        await waitForIdle(cli)
+        await waitForIdle(cli, target.key, async () => {
+          const chat = chatId || target.get()?.feishu?.chatId || threadBefore.feishu?.chatId
+          if (chat) await sendFeishuText(runtime, chat, '这条会话还有上一轮在跑，你的消息已排队，等它答完我接着回复你。')
+        })
         const thread = target.get() || threadBefore
         let sessionId = thread.sessionId || undefined
         if (!sessionId && cli === 'pi') sessionId = randomUUID()

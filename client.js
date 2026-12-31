@@ -2142,7 +2142,7 @@ function menuIcon(name) {
       });
       const blank = () => {
         const thread = newThreadFor(cli);
-        return { threads: [thread], activeKey: thread.key, input: '', busy: false, runningThread: null, model: '', permission: '', thinking: '', defaultModel: '', defaultThinking: '', queue: [] };
+        return { threads: [thread], activeKey: thread.key, input: '', busy: false, runningThread: null, runs: {}, model: '', permission: '', thinking: '', defaultModel: '', defaultThinking: '', queue: [] };
       };
       const restore = () => {
         try {
@@ -2152,7 +2152,7 @@ function menuIcon(name) {
           // Older builds stored one conversation flat; migrate it into a thread.
           if (Array.isArray(saved.messages)) {
             const thread = settle({ ...newThreadFor(cli, saved.sessionId || null), messages: saved.messages });
-            return { threads: [thread], activeKey: thread.key, input: '', busy: false, runningThread: null, model: '', permission: '', thinking: '', defaultModel: '', defaultThinking: '', queue: [] };
+            return { threads: [thread], activeKey: thread.key, input: '', busy: false, runningThread: null, runs: {}, model: '', permission: '', thinking: '', defaultModel: '', defaultThinking: '', queue: [] };
           }
           const threads = (Array.isArray(saved.threads) ? saved.threads : [])
             .filter((thread) => thread && Array.isArray(thread.messages))
@@ -2171,12 +2171,17 @@ function menuIcon(name) {
             ? saved.activeKey : threads[0].key;
           const runningThread = typeof saved.runningThread === 'string'
             && threads.some((thread) => thread.key === saved.runningThread) ? saved.runningThread : null;
+          // ★ 2026-12-31：同一席位可以多条会话同时跑 → runs 按 threadKey 记（重刷页面后
+          //   真正在跑的以 /models 的 runs 数组为准，这里只留旧字段做兼容起步）。
+          const runs = {};
+          if (runningThread) runs[runningThread] = { turnId: null, startedAt: null };
           return {
             threads,
             activeKey,
             input: '',
             busy: false,
             runningThread,
+            runs,
             model: typeof saved.model === 'string' ? saved.model : '',
             permission: typeof saved.permission === 'string' ? saved.permission : '',
             thinking: typeof saved.thinking === 'string' ? saved.thinking : '',
@@ -2191,12 +2196,15 @@ function menuIcon(name) {
 
       const derive = (current) => {
         const active = current.threads.find((thread) => thread.key === current.activeKey) ?? current.threads[0];
+        const runKeys = Object.keys(current.runs || {});
         return {
           threads: current.threads,
           activeKey: active.key,
           input: current.input,
-          busy: current.busy,
-          runningThread: current.runningThread || null,
+          // busy = 这个席位有任意一条会话在跑；viewBusy 由 runs[activeKey] 判断。
+          busy: runKeys.length > 0,
+          runningThread: current.runningThread || runKeys[0] || null,
+          runs: current.runs || {},
           model: current.model,
           permission: current.permission,
           thinking: current.thinking,
@@ -2220,6 +2228,7 @@ function menuIcon(name) {
         threads: current.threads,
         activeKey: current.activeKey,
         runningThread: current.runningThread || null,
+        runs: current.runs || {},
         model: current.model,
         permission: current.permission,
         thinking: current.thinking,
@@ -2484,6 +2493,7 @@ function menuIcon(name) {
           && written.threads === next.threads
           && written.activeKey === next.activeKey
           && written.runningThread === next.runningThread
+          && written.runs === next.runs
           && written.model === next.model
           && written.permission === next.permission
           && written.thinking === next.thinking
@@ -3215,6 +3225,7 @@ function menuIcon(name) {
 .ap-thread.is-on{background:rgba(237,237,237,.07);color:var(--dsw-text-primary,#ededed)}
 .ap-thread-bar{flex:0 0 auto;width:12px;height:2px;border-radius:1px;background:currentColor;opacity:.6}
 .ap-thread.is-on .ap-thread-bar{opacity:1}
+.ap-thread-run{flex:0 0 auto;width:6px;height:6px;border-radius:50%;background:#e0a83c;margin-left:auto;box-shadow:0 0 0 2px rgba(224,168,60,.2)}
 .ap-thread-title{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 /* Width handles: two 10px col-resize strips just outside the content column,
    exactly like the host's transcript. They are invisible on purpose — the
@@ -4243,7 +4254,7 @@ function menuIcon(name) {
 
     // Everything the panel draws, except the draft: the draft is read through
     // store.get() where it is needed, so typing never re-renders the conversation.
-    const PANEL_FIELDS = ['messages', 'sessionId', 'busy', 'runningThread', 'threads', 'activeKey', 'model', 'permission', 'thinking', 'defaultModel', 'defaultThinking', 'queue'];
+    const PANEL_FIELDS = ['messages', 'sessionId', 'busy', 'runningThread', 'runs', 'threads', 'activeKey', 'model', 'permission', 'thinking', 'defaultModel', 'defaultThinking', 'queue'];
     const DRAFT_FIELDS = ['input'];
     const BUSY_FIELDS = ['busy'];
 
@@ -4582,12 +4593,14 @@ function menuIcon(name) {
     function Panel({ cli }) {
       const store = STORES[cli];
       const state = useStoreFields(store, PANEL_FIELDS);
-      const { messages, sessionId, busy, runningThread, threads, activeKey, model, permission, thinking, queue, defaultModel, defaultThinking } = state;
-      // 运行中的回合属于某一条会话（runningThread）；切去别的会话时界面不能再把
-      // 「运行中」算到眼前这条上，发送也不能被 /steer 塞进另一条会话的回合里。
-      const runningKey = runningThread || null;
-      const viewingRunning = !runningKey || runningKey === activeKey;
-      const viewBusy = busy && viewingRunning;
+      const { messages, sessionId, busy, runningThread, runs, threads, activeKey, model, permission, thinking, queue, defaultModel, defaultThinking } = state;
+      // ★ 2026-12-31：运行中的回合按「会话线程」记（runs: threadKey -> {turnId, startedAt}）。
+      //   viewBusy 只看眼前这条会话；另一条会话在跑时仍可正常发送（服务端也按线程分槽）。
+      const runMap = runs || {};
+      const runKeys = Object.keys(runMap);
+      const viewBusy = Boolean(runMap[activeKey]);
+      const otherRunning = runKeys.filter((key) => key !== activeKey);
+      const runningKey = viewBusy ? activeKey : (otherRunning[0] || null);
       const runningMessages = runningKey && runningKey !== activeKey
         ? (threads.find((thread) => thread.key === runningKey)?.messages || [])
         : messages;
@@ -4596,21 +4609,22 @@ function menuIcon(name) {
       // tool row; without a ticking clock the panel looks frozen. (2026-12-20)
       const [nowMs, setNowMs] = React.useState(() => Date.now());
       React.useEffect(() => {
-        if (!busy) return undefined;
+        if (!runKeys.length) return undefined;
         setNowMs(Date.now());
         const timer = setInterval(() => setNowMs(Date.now()), 1000);
         return () => clearInterval(timer);
-      }, [busy]);
-      const runningSince = [...runningMessages].reverse().find((message) => message.role === 'assistant' && message.startedAt)?.startedAt;
-      const elapsedSec = busy && runningSince ? Math.max(0, Math.floor((nowMs - runningSince) / 1000)) : 0;
+      }, [runKeys.join(',')]);
+      const runningSince = (runningKey && runMap[runningKey]?.startedAt)
+        || [...runningMessages].reverse().find((message) => message.role === 'assistant' && message.startedAt)?.startedAt;
+      const elapsedSec = runKeys.length && runningSince ? Math.max(0, Math.floor((nowMs - runningSince) / 1000)) : 0;
       const elapsedText = elapsedSec >= 60 ? `${Math.floor(elapsedSec / 60)} 分 ${elapsedSec % 60} 秒` : `${elapsedSec} 秒`;
       const inputRef = React.useRef(null);
-      const abortRef = React.useRef(null);
-      // ★ v1.4 断线续传：已经挂上 /chat-stream 的 turnId（刷新页面后接回那一轮用）
-      const attachedTurnRef = React.useRef(null);
-      // ★ 2026-12-20：用户点「停止」后，finally 里不要再把排队中的下一条自动发出去
-      //   （以前点停止反而会立刻开始下一条，像停不掉）。
-      const stoppedRef = React.useRef(false);
+      // ★ 2026-12-31：每个会话线程各自一条流（多会话可同时跑）。
+      const streamsByThread = React.useRef(new Map());
+      // ★ v1.4 断线续传：每条线程已经挂上的 turnId（刷新页面后接回那一轮用）。
+      const attachedTurnByThread = React.useRef(new Map());
+      // ★ 2026-12-20：用户点「停止」后，finally 里不要再把排队中的下一条自动发出去。
+      const stoppedThreads = React.useRef(new Set());
       const [showHistory, setShowHistory] = React.useState(false);
       const [historyQuery, setHistoryQuery] = React.useState('');
       const [disk, setDisk] = React.useState(null);
@@ -4892,25 +4906,33 @@ function menuIcon(name) {
             if (!alive || !data.ok) return;
             // 刷新页面不会打断正在跑的这一轮（服务端已经不再因断开而杀进程），
             // 所以要把「它还在跑」接回来：发送键变「停止」，用户随时能真的停。
-            if (data.running && data.running.running) {
-              const current = STORES[cli].get();
-              const known = typeof data.running.threadKey === 'string'
-                && current.threads.some((thread) => thread.key === data.running.threadKey);
-              const target = known ? data.running.threadKey : (current.runningThread || current.activeKey);
-              STORES[cli].set({ busy: true, runningThread: target });
+            // ★ 2026-12-31：按线程接回（data.runs 是全部正在跑的会话）。
+            const current = STORES[cli].get();
+            const list = Array.isArray(data.runs) && data.runs.length
+              ? data.runs
+              : (data.running && data.running.running ? [data.running] : []);
+            const nextRuns = {};
+            for (const item of list) {
+              if (!item || !item.threadKey) continue;
+              if (!current.threads.some((thread) => thread.key === item.threadKey)) continue;
+              nextRuns[item.threadKey] = { turnId: item.turnId || null, startedAt: Date.now() - (Number(item.seconds) || 0) * 1000 };
+            }
+            if (Object.keys(nextRuns).length) {
+              STORES[cli].set({ runs: nextRuns, runningThread: Object.keys(nextRuns)[0] });
               // ★ v1.4：刷新页面后接回「运行中」时，顺手把这一轮的流挂回来（后续输出直接
               //   续上），并把最后一条气泡改回「运行中」。
-              if (data.running.turnId && attachedTurnRef.current !== data.running.turnId) {
-                attachedTurnRef.current = data.running.turnId;
-                void attachTurnStream(data.running.turnId, target);
+              for (const [key, info] of Object.entries(nextRuns)) {
+                if (info.turnId && attachedTurnByThread.current.get(key) !== info.turnId) {
+                  attachedTurnByThread.current.set(key, info.turnId);
+                  void attachTurnStream(info.turnId, key);
+                }
+                const sec = list.find((item) => item.threadKey === key)?.seconds;
+                setModelNote(key === current.activeKey
+                  ? `上一轮还在跑${sec ? `（已 ${sec} 秒）` : ''}——点发送键可以停止它`
+                  : `${Object.keys(nextRuns).length} 条会话在跑 —— 切过去可看、可停`);
               }
-              const sameThread = target === current.activeKey;
-              setModelNote(sameThread
-                ? `上一轮还在跑（已 ${data.running.seconds} 秒）——点发送键可以停止它`
-                : `另一条会话还在跑（已 ${data.running.seconds} 秒）——切过去可停止`);
-            } else {
-              const current = STORES[cli].get();
-              if (!current.busy && current.runningThread) STORES[cli].set({ runningThread: null });
+            } else if (!Object.keys(current.runs || {}).length && current.runningThread) {
+              STORES[cli].set({ runningThread: null });
             }
             // An old host does not know a newer agent and answers as if it were
             // claude (models, icon, history). Listing another CLI's models here
@@ -4937,7 +4959,7 @@ function menuIcon(name) {
           })
           .catch(() => { /* the box still accepts a manual name */ });
         return () => { alive = false; };
-      }, [cli]);
+      }, [cli, threads.length]);
 
       // ★ 2026-12-20：刷新页面后接回来的「运行中」只是服务端状态，原来那一条 SSE
       //   已经不在了 —— 跑完时前端收不到 done，界面会永远停留在「运行中 · N 分」。
@@ -4968,93 +4990,102 @@ function menuIcon(name) {
               let event;
               try { event = JSON.parse(frame.slice(5).trim()); } catch { continue; }
               if (applyPanelEvent(threadKey, event)) {
-                if (attachedTurnRef.current === turnId) attachedTurnRef.current = null;
+                if (attachedTurnByThread.current.get(threadKey) === turnId) attachedTurnByThread.current.delete(threadKey);
                 return;
               }
             }
           }
         } catch { /* 下一轮再试 */ }
-        if (attachedTurnRef.current === turnId) attachedTurnRef.current = null;
+        if (attachedTurnByThread.current.get(threadKey) === turnId) attachedTurnByThread.current.delete(threadKey);
       };
 
       React.useEffect(() => {
-        if (!busy) return undefined;
+        if (!runKeys.length) return undefined;
         let alive = true;
         const timer = setInterval(async () => {
-          if (abortRef.current) return;
           if (!STORES[cli].get().busy) return;
           try {
             const res = await fetchTimeout(`/dsh-ai-panel/models?cli=${cli}`, {}, 10000);
             const data = await res.json();
-            if (!alive || !data.ok || !STORES[cli].get().busy) return;
-            if (data.running && data.running.running) {
-              // ★ v1.4：这一轮还在跑、且有 turnId —— 挂回它的流把后续输出接回来，
-              //   不再等它跑完才去读转录（那期间界面什么也看不到）。
-              const tid = data.running.turnId;
-              if (tid && attachedTurnRef.current !== tid) {
-                attachedTurnRef.current = tid;
-                const cur = STORES[cli].get();
-                const key = data.running.threadKey && cur.threads.some((t) => t.key === data.running.threadKey)
-                  ? data.running.threadKey : (cur.runningThread || cur.activeKey);
+            if (!alive || !data.ok) return;
+            const cur = STORES[cli].get();
+            const local = cur.runs || {};
+            const serverRuns = Array.isArray(data.runs) && data.runs.length
+              ? data.runs
+              : (data.running && data.running.running ? [data.running] : []);
+            const serverByKey = new Map();
+            for (const item of serverRuns) {
+              if (item && item.threadKey) serverByKey.set(item.threadKey, item);
+            }
+            const nextRuns = { ...local };
+            let runsChanged = false;
+            // 1) 服务端还在跑、本地没挂上流的 → 挂回来（刷新页面 / 另一个标签页 / 飞书起的那一轮）
+            for (const [key, item] of serverByKey) {
+              if (!cur.threads.some((thread) => thread.key === key)) continue;
+              if (!nextRuns[key]) { nextRuns[key] = { turnId: item.turnId || null, startedAt: Date.now() - (Number(item.seconds) || 0) * 1000 }; runsChanged = true; }
+              const tid = item.turnId;
+              if (tid && attachedTurnByThread.current.get(key) !== tid && !streamsByThread.current.has(key)) {
+                attachedTurnByThread.current.set(key, tid);
                 void attachTurnStream(tid, key);
               }
-              return;
             }
-            const current = STORES[cli].get();
-            // 这一轮属于它出发的那条会话（runningThread）；不能拿眼前这条的
-            // sessionId 去读转录，否则切过会话后会把别的会话的旧答复补进来。
-            const runningKey = current.runningThread || current.activeKey;
-            const thread = current.threads.find((item) => item.key === runningKey);
-            const sid = thread?.sessionId;
-            let lastAnswer = null;
-            if ((cli === 'claude' || cli === 'codex') && sid) {
-              try {
-                const sres = await fetchTimeout(`/dsh-ai-panel/session?cli=${cli}&id=${encodeURIComponent(sid)}`, {}, 10000);
-                const sdata = await sres.json();
-                if (sdata && sdata.ok) {
-                  lastAnswer = [...(sdata.messages || [])].reverse()
-                    .find((item) => item && item.role === 'assistant' && (item.text || '').trim()) || null;
-                }
-              } catch { /* transcript 读不到就只收状态 */ }
+            // 2) 本地以为还在跑、服务端已经没了 → 这一轮结束了但没收到 done（连接断过）：收尾并补答复
+            //    （本地还在发起的流如果还挂着 controller，说明请求刚发出、服务端还没登记，先不判死）
+            for (const key of Object.keys(local)) {
+              if (serverByKey.has(key)) continue;
+              if (streamsByThread.current.has(key)) continue;
+              delete nextRuns[key];
+              runsChanged = true;
+              const thread = cur.threads.find((item) => item.key === key);
+              const sid = thread?.sessionId;
+              let lastAnswer = null;
+              if ((cli === 'claude' || cli === 'codex') && sid) {
+                try {
+                  const sres = await fetchTimeout(`/dsh-ai-panel/session?cli=${cli}&id=${encodeURIComponent(sid)}`, {}, 10000);
+                  const sdata = await sres.json();
+                  if (sdata && sdata.ok) {
+                    lastAnswer = [...(sdata.messages || [])].reverse()
+                      .find((item) => item && item.role === 'assistant' && (item.text || '').trim()) || null;
+                  }
+                } catch { /* transcript 读不到就只收状态 */ }
+              }
+              if (!alive) return;
+              patchLastIn(key, (message) => {
+                if (!message || message.role !== 'assistant') return message;
+                const list = STORES[cli].get().threads.find((item) => item.key === key)?.messages || [];
+                const priorTexts = list.slice(0, -1)
+                  .filter((entry) => entry.role === 'assistant')
+                  .map((entry) => String(entry.text || '').trim());
+                const candidate = lastAnswer && lastAnswer.text ? String(lastAnswer.text) : '';
+                const fresh = candidate && !priorTexts.includes(candidate.trim()) ? candidate : '';
+                const recovered = fresh && fresh.length > String(message.text || '').length;
+                const freshThinking = fresh ? String(lastAnswer?.thinking || '') : '';
+                const thinking = freshThinking.length > String(message.thinking || '').length
+                  ? freshThinking : (message.thinking || '');
+                const notices = recovered || String(message.text || '').trim()
+                  ? message.notices
+                  : [...(message.notices || []), '连接中断期间这一轮没有可接回的答复（面板可能重启过，或 CLI 被中断）'].slice(-6);
+                return {
+                  ...message,
+                  text: recovered ? fresh : message.text,
+                  thinking,
+                  tools: (message.tools && message.tools.length) ? message.tools : (lastAnswer?.tools || []),
+                  notices,
+                  done: true,
+                  endedAt: message.endedAt || Date.now(),
+                };
+              });
+              setModelNote('上一轮已经跑完（自动接回的答复）');
+              markBackgroundDone();
             }
-            if (!alive) return;
-            store.set({ busy: false, runningThread: null });
-            patchLastIn(runningKey, (message) => {
-              if (!message || message.role !== 'assistant') return message;
-              // 只在转录里的最后一条答复确实是「这一轮的新答复」（不是上一轮重复）时
-              // 才拿来补正文；有部分正文时取更完整的那份。
-              const list = STORES[cli].get().threads.find((item) => item.key === runningKey)?.messages || [];
-              const priorTexts = list.slice(0, -1)
-                .filter((entry) => entry.role === 'assistant')
-                .map((entry) => String(entry.text || '').trim());
-              const candidate = lastAnswer && lastAnswer.text ? String(lastAnswer.text) : '';
-              const fresh = candidate && !priorTexts.includes(candidate.trim()) ? candidate : '';
-              const recovered = fresh && fresh.length > String(message.text || '').length;
-              // 思考也只在「这一轮确实是新答复」时才补；否则保存的 thinking
-              // 会永远停在更早那一轮的推理上（本轮答复丢了也看不出来）。
-              const freshThinking = fresh ? String(lastAnswer?.thinking || '') : '';
-              const thinking = freshThinking.length > String(message.thinking || '').length
-                ? freshThinking : (message.thinking || '');
-              const notices = recovered || String(message.text || '').trim()
-                ? message.notices
-                : [...(message.notices || []), '连接中断期间这一轮没有可接回的答复（面板可能重启过，或 CLI 被中断）'].slice(-6);
-              return {
-                ...message,
-                text: recovered ? fresh : message.text,
-                thinking,
-                tools: (message.tools && message.tools.length) ? message.tools : (lastAnswer?.tools || []),
-                notices,
-                done: true,
-                endedAt: message.endedAt || Date.now(),
-              };
-            });
-            setModelNote('上一轮已经跑完（自动接回的答复）');
-            markBackgroundDone();
-            clearInterval(timer);
+            if (runsChanged) {
+              const keys = Object.keys(nextRuns);
+              store.set({ runs: nextRuns, runningThread: keys[0] || null });
+            }
           } catch { /* 服务端没应答就下轮再问 */ }
         }, 4000);
         return () => { alive = false; clearInterval(timer); };
-      }, [busy, cli]);
+      }, [runKeys.join(','), cli]);
 
       // Only follow new output when the reader is already at the bottom.
       React.useEffect(() => {
@@ -5178,6 +5209,14 @@ function menuIcon(name) {
       //   （实测 02:19、02:29 两条答复都是 A + "\n\n" + A 的翻倍文本）。
       //   去重表按会话线程记，只留最近 4000 个 seq。
       const appliedSeqByThread = new Map();
+      /** ★ 2026-12-31：一条会话的回合结束/被停时，只摘掉它自己的 run 槽。 */
+      const clearRun = (threadKey) => {
+        const cur = STORES[cli].get();
+        const next = { ...(cur.runs || {}) };
+        delete next[threadKey];
+        const keys = Object.keys(next);
+        STORES[cli].set({ runs: next, runningThread: keys[0] || null });
+      };
       const applyPanelEvent = (threadKey, event) => {
         if (!event || typeof event !== 'object') return false;
         if (event.kind === 'turn') return false;
@@ -5265,7 +5304,8 @@ function menuIcon(name) {
           else if (event.kind === 'done') {
             finished = true;
             patchTurn((message) => ({ ...message, done: true, endedAt: Date.now() }));
-            store.set({ busy: false, runningThread: null });
+            clearRun(threadKey);
+            if (!Object.keys(STORES[cli].get().runs || {}).length) setModelNote('');
             markBackgroundDone();
             BUSY_HUB.refresh();
           }
@@ -5291,8 +5331,11 @@ function menuIcon(name) {
 
       /** Answer the CLI's permission question: it is parked until this lands. */
       const decideApproval = (id, allow) => {
-        // 审批卡属于正在跑的那条会话（可能不是眼前打开的这条）。
-        const key = store.get().runningThread || store.get().activeKey;
+        // 审批卡属于「带着这张卡」的那条会话（点的是眼前这条里的卡就改眼前这条）——
+        // 多会话并发时不能再用 runningThread 了。
+        const cur = store.get();
+        const holder = (cur.threads || []).find((thread) => (thread.messages || []).some((message) => (message.approvals || []).some((item) => item.id === id)));
+        const key = holder ? holder.key : cur.activeKey;
         patchLastIn(key, (message) => ({
           ...message,
           approvals: (message.approvals || []).map((item) => (item.id === id
@@ -5311,17 +5354,20 @@ function menuIcon(name) {
        * 断），所以先明确告诉服务端「是用户在点停止」，再断开这一条流。
        */
       const stop = () => {
-        stoppedRef.current = true;
-        const runningKey = store.get().runningThread || store.get().activeKey;
+        // ★ 2026-12-31：停「眼前这条会话」的回合（不再停整个席位）。
+        const runningKey = store.get().activeKey;
+        stoppedThreads.current.add(runningKey);
         fetch('/dsh-ai-panel/stop', {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({ cli, threadKey: runningKey }),
         }).catch(() => {});
-        const controller = abortRef.current;
-        abortRef.current = null;
-        if (controller) controller.abort();
-        store.set({ busy: false, runningThread: null });
+        const controller = streamsByThread.current.get(runningKey);
+        if (controller) {
+          try { controller.abort(); } catch { /* 已结束 */ }
+          streamsByThread.current.delete(runningKey);
+        }
+        clearRun(runningKey);
         patchLastIn(runningKey, (message) => ({ ...message, error: message.error || '已停止', done: true }));
         const waiting = (store.get().queue || []).length;
         if (waiting) setModelNote(`已停止；排队中的 ${waiting} 条没有自动发出（点发送才会继续）`);
@@ -5406,7 +5452,7 @@ function menuIcon(name) {
         if (name === 'export') { exportThread(); return '已导出当前对话（Markdown）。'; }
         if (name === 'clear') { store.set({ input: '' }); return null; }
         if (name === 'stop') {
-          if (!busy) return '当前没有在运行的回合。';
+          if (!viewBusy && !runKeys.length) return '当前没有在运行的回合。';
           stop();
           return '已停止。';
         }
@@ -5461,11 +5507,11 @@ function menuIcon(name) {
       /** Push a queued message into the running turn when the CLI can take it. */
       const promoteQueued = async (item) => {
         const current = STORES[cli].get();
-        const runningKey = current.runningThread || current.activeKey;
-        if (item.threadKey && item.threadKey !== runningKey) {
-          const rest = (current.queue || []).filter((entry) => entry.id !== item.id);
-          store.set({ queue: [item, ...rest] });
-          setModelNote('这条排队的消息属于另一条会话，已提到队首，等那一轮结束立刻发');
+        const runningKey = item.threadKey || current.activeKey;
+        // 它自己那条会话还在跑 → 尝试插进去；不跑 → 直接当普通发送发出去
+        if (!(current.runs || {})[runningKey]) {
+          dropQueued(item.id);
+          void send({ text: item.text, pictures: item.pictures || [], threadKey: runningKey });
           return;
         }
         try {
@@ -5501,8 +5547,12 @@ function menuIcon(name) {
         // While a CLI is running, a new message waits in the queue instead of
         // fighting for the same process. The queue lives in the store so it
         // survives switching to another agent's panel and coming back.
-        if (current.busy) {
-          const runningKey = current.runningThread || current.activeKey;
+        // ★ 2026-12-31：按「这条会话」判断忙不忙 —— 同一席位的另一条会话在跑，
+        //   不影响这条会话自己发（服务端也按 threadKey 分槽）。
+        const runs = current.runs || {};
+        const threadRunning = Boolean(runs[thread.key]);
+        if (threadRunning) {
+          const runningKey = thread.key;
           // ★ 2026-12-20 统帅反馈：上一轮还在跑时发的消息只进了本地队列，用户以为
           //   已经送到（实际要等这一轮结束才发，甚至被 CLI 的 mid-turn 机制打乱
           //   时序）。claude / pi 的 CLI 本来就支持 stdin 中途收消息 —— 先真的
@@ -5554,8 +5604,12 @@ function menuIcon(name) {
           .filter((message) => message.text)
           .map((message) => ({ role: message.role, text: message.text }));
         const sessionId = thread.sessionId;
-        stoppedRef.current = false;
-        store.set({ busy: true, runningThread: thread.key, ...(override ? {} : { input: '' }) });
+        stoppedThreads.current.delete(thread.key);
+        store.set({
+          ...(override ? {} : { input: '' }),
+          runs: { ...(store.get().runs || {}), [thread.key]: { startedAt: Date.now(), turnId: null } },
+          runningThread: thread.key,
+        });
         if (!override) setAttachments([]);
         store.patchThreadByKey(thread.key, (target) => ({
           ...target,
@@ -5610,9 +5664,10 @@ function menuIcon(name) {
           }
           return sawDone;
         };
+        const controller = new AbortController();
+        streamsByThread.current.set(thread.key, controller);
+        const isStopped = () => stoppedThreads.current.has(thread.key);
         try {
-          const controller = new AbortController();
-          abortRef.current = controller;
           const res = await fetch('/dsh-ai-panel/chat', {
             method: 'POST',
             headers: { 'content-type': 'application/json' },
@@ -5639,19 +5694,19 @@ function menuIcon(name) {
           try {
             await readStream(res.body.getReader());
           } catch (streamError) {
-            if (stoppedRef.current || (streamError && streamError.name === 'AbortError')) throw streamError;
+            if (isStopped() || (streamError && streamError.name === 'AbortError')) throw streamError;
             readError = streamError; // 连接断了（terminated / network error）：下面走重连
           }
           // ★ v1.4 断线续传：流断了但这一轮还在跑 —— 用 /chat-stream?turn=<id>&after=<seq>
           //   重连（最多 3 次，退避 1s/2s/4s），把断线期间的事件一条不丢地补回来。
           //   只有重连也失败、服务端说这一轮不在了，才退到原来的「自动接回」轮询。
-          if (!sawDone && !stoppedRef.current) {
+          if (!sawDone && !isStopped()) {
             const runningTurnId = turnId;
             if (runningTurnId) {
               let resumed = false;
-              for (let attempt = 0; attempt < 3 && !sawDone && !stoppedRef.current; attempt += 1) {
+              for (let attempt = 0; attempt < 3 && !sawDone && !isStopped(); attempt += 1) {
                 await new Promise((resolve) => setTimeout(resolve, 1000 * (2 ** attempt)));
-                if (stoppedRef.current) break;
+                if (isStopped()) break;
                 try {
                   const again = await fetch(`/dsh-ai-panel/chat-stream?turn=${encodeURIComponent(runningTurnId)}&after=${lastSeq + 1}`, {
                     headers: { accept: 'text/event-stream' },
@@ -5668,7 +5723,7 @@ function menuIcon(name) {
               }
               if (resumed && sawDone) {
                 // 重连成功并收到 done：这一轮完整接回，不留「连接断了」的提示。
-              } else if (!sawDone && !stoppedRef.current) {
+              } else if (!sawDone && !isStopped()) {
                 throw readError || new Error('network error: stream ended before done');
               }
             } else {
@@ -5677,7 +5732,7 @@ function menuIcon(name) {
           }
         } catch (error) {
           const aborted = Boolean(error) && error.name === 'AbortError';
-          const dropped = !aborted && !stoppedRef.current && isConnectionDrop(error);
+          const dropped = !aborted && !isStopped() && isConnectionDrop(error);
           if (dropped) {
             // ★ 2026-12-21 统帅反馈「network error 又出现」：服务端不再因断开杀
             //   CLI，这一轮还在跑；这里不报错、不重发，改成轮询服务端直到跑完并
@@ -5696,17 +5751,18 @@ function menuIcon(name) {
             }));
           }
         } finally {
-          abortRef.current = null;
+          if (streamsByThread.current.get(thread.key) === controller) streamsByThread.current.delete(thread.key);
           if (!recovering) {
-            store.set({ busy: false, runningThread: null });
+            clearRun(thread.key);
             patchTurn((message) => ({ ...message, done: true }));
             BUSY_HUB.refresh();
-            const stopped = stoppedRef.current;
-            stoppedRef.current = false;
+            const stopped = stoppedThreads.current.has(thread.key);
+            stoppedThreads.current.delete(thread.key);
+            // 只有「同一条会话」排队的消息才在这一轮结束后自动继续发
             const pending = STORES[cli].get().queue || [];
-            const next = pending[0];
+            const next = pending.find((item) => !item.threadKey || item.threadKey === thread.key) || null;
             if (next && !stopped) {
-              store.set({ queue: pending.slice(1) });
+              store.set({ queue: pending.filter((item) => item !== next) });
               setModelNote('');
               setTimeout(() => { void send(next); }, 50);
             }
@@ -5729,7 +5785,7 @@ function menuIcon(name) {
           setShowHealth(false);
           setSetupMsg(`已把 ${label(target)} 的对接手册交给当前席位，正在执行…`);
           const current = STORES[cli].get();
-          if (current.busy) { setSetupMsg('当前席位正在跑，等这一轮结束再点一次'); return; }
+          if ((current.runs || {})[current.activeKey]) { setSetupMsg('这条会话正在跑，等这一轮结束再点一次'); return; }
           void send({ text: data.prompt, display: `【AI 对接】让 ${label(cli)} 按内置技能手册帮 ${label(target)} 对接` });
         } catch (error) {
           setSetupMsg(`对接助手失败：${String(error?.message || error)}`);
@@ -5739,7 +5795,7 @@ function menuIcon(name) {
       /** Re-send the prompt of the turn that ends at `index`, after dropping it. */
       const retryTurn = (index) => {
         const current = STORES[cli].get();
-        if (current.busy) { setModelNote('正在运行，先停下再重试'); return; }
+        if ((current.runs || {})[current.activeKey]) { setModelNote('正在运行，先停下再重试'); return; }
         let userIndex = -1;
         for (let cursor = index; cursor >= 0; cursor -= 1) {
           if (current.messages[cursor]?.role === 'user') { userIndex = cursor; break; }
@@ -5777,7 +5833,7 @@ function menuIcon(name) {
       const compactThread = async () => {
         const current = STORES[cli].get();
         const threadKey = current.activeKey;
-        if (current.busy) { setModelNote('正在运行，先停下再压缩'); return; }
+        if ((current.runs || {})[threadKey]) { setModelNote('正在运行，先停下再压缩'); return; }
         const transcript = current.messages
           .filter((message) => message.text)
           .map((message) => `${message.role === 'user' ? '我' : label(cli)}：${message.text}`)
@@ -5964,9 +6020,9 @@ function menuIcon(name) {
       const plusItems = [
         { id: 'image', section: '添加', icon: 'image', label: '图片或视频', hint: '从电脑选文件；视频自动抽 3 帧', disabled: viewBusy, run: pickFiles },
         { id: 'arts', section: '添加', icon: 'box', label: '产物清单', hint: '这次对话交回来的文件', run: () => setShowArts(true) },
-        { id: 'compact', section: '指令', icon: 'compact', label: '压缩上下文', hint: '把这段对话压成一份摘要，留在本会话接着干', disabled: busy || !messages.some((message) => message.text), run: () => { void compactThread(); } },
+        { id: 'compact', section: '指令', icon: 'compact', label: '压缩上下文', hint: '把这段对话压成一份摘要，留在本会话接着干', disabled: viewBusy || !messages.some((message) => message.text), run: () => { void compactThread(); } },
         { id: 'new', section: '指令', icon: 'new', label: '新建对话', hint: '开一条新的，当前这条留在历史里', run: () => { store.startThread(); setShowHistory(false); } },
-        { id: 'stop', section: '指令', icon: 'stop', label: '停止这一轮', hint: '它正在跑的那一轮', disabled: !busy, run: stop },
+        { id: 'stop', section: '指令', icon: 'stop', label: '停止这一轮', hint: '它正在跑的那一轮', disabled: !viewBusy, run: stop },
         { id: 'history', section: '指令', icon: 'history', label: '历史会话', hint: '本面板记录的对话', run: openHistory },
         { id: 'export', section: '指令', icon: 'export', label: '导出为 Markdown', hint: '把当前对话存成 .md 文件', disabled: messages.length === 0, run: exportThread },
         { id: 'cost', section: '指令', icon: 'cost', label: '本会话成本', hint: '这条对话一共花了多少', disabled: messages.length === 0, run: () => pushNote('/cost', runCommand('/cost')) },
@@ -5990,7 +6046,7 @@ function menuIcon(name) {
         h('span', { className: 'ap-title' }, label(cli)),
         viewBusy ? h('span', { className: 'ap-work-spin', title: '这一轮正在跑', 'aria-label': '运行中' }) : null,
         h('span', { className: 'ap-status' }, viewBusy ? `运行中${elapsedSec ? ` · ${elapsedText}` : ''}`
-          : (busy ? `另一条会话运行中${elapsedSec ? ` · ${elapsedText}` : ''}` : (sessionId ? '会话已建立' : '新会话'))),
+          : (otherRunning.length ? `${otherRunning.length} 条其它会话运行中` : (sessionId ? '会话已建立' : '新会话'))),
         h('span', { className: 'ap-brand', title: 'Linux PI TOWER · 席位调度台' }, 'Linux PI TOWER'),
         h('span', { className: 'ap-ver', title: '面板版本（来自 package.json）' }, panelVer.version ? `v${panelVer.version}` : ''),
         h('div', { className: 'ap-actions' },
@@ -6476,8 +6532,7 @@ function menuIcon(name) {
         placeholder: pendingApproval
           ? `有 ${pendingApproval} 个审批等你点「允许 / 拒绝」`
           : viewBusy ? '正在运行…（Enter 把消息插进这一轮，■ 停止）'
-            : busy ? '另一条会话正在运行…发消息会先排队，结束后自动发出'
-              : `给 ${label(cli)} 派任务，Enter 发送，Shift+Enter 换行`,
+            : `给 ${label(cli)} 派任务，Enter 发送，Shift+Enter 换行`,
       }),
       h('input', {
         ref: fileRef,
@@ -6553,7 +6608,7 @@ function menuIcon(name) {
         },
         permissionOptions.map((option) => h('option', { key: option.value, value: option.value }, option.label))),
         h('span', { className: 'ap-note' },
-          modelNote || (viewBusy ? '运行中…' : (busy ? '另一条会话运行中…' : (sessionId ? '可继续追问' : '新会话')))),
+          modelNote || (viewBusy ? '运行中…' : (sessionId ? '可继续追问' : '新会话'))),
         // Clicking must send the draft, so the handler takes no event argument:
         // send(override) would read `override.text` from the click event and send nothing.
         h(SendButton, {
@@ -6572,12 +6627,13 @@ function menuIcon(name) {
       h('div', { className: 'ap-threads' },
         threads.map((thread) => h('button', {
           key: thread.key,
-          className: `ap-thread${thread.key === activeKey ? ' is-on' : ''}`,
-          title: thread.title || '未命名',
+          className: `ap-thread${thread.key === activeKey ? ' is-on' : ''}${runMap[thread.key] ? ' is-running' : ''}`,
+          title: runMap[thread.key] ? `${thread.title || '未命名'}（运行中）` : (thread.title || '未命名'),
           onClick: () => store.openThread(thread.key),
         },
         h('span', { className: 'ap-thread-bar' }),
-        h('span', { className: 'ap-thread-title' }, thread.title || '未命名')))),
+        h('span', { className: 'ap-thread-title' }, thread.title || '未命名'),
+        runMap[thread.key] ? h('span', { className: 'ap-thread-run', title: '这条会话正在跑', 'aria-label': '运行中' }) : null))),
       h('div', { className: 'ap-rail-row' }, h('span', { className: 'ap-rail-key' }, '模型'),
         h('span', { className: 'ap-rail-val', title: lastTurnModel || model || defaultModel || models.current || '' },
           (lastTurnModel || model || defaultModel || models.current || 'CLI 默认')

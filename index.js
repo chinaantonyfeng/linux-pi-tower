@@ -535,7 +535,56 @@ function killTree(child) {
  * request handler and its watchdog were torn down but the process was not.
  */
 const LIVE_CHILDREN = new Set()
+/**
+ * ★ 2026-12-31：同一个席位按「会话线程」分槽（cli -> Map(threadKey -> child)）。
+ * 同一条会话同一时间只能跑一个（同一个 CLI session 不能被两个进程同时 resume）；
+ * 不同的会话各自起进程、互不等待。只有会话互不共享存储的 CLI 放得开
+ * （CONCURRENT_THREAD_CLIS）；codex（thread store / state db 写锁）和 mcode 仍整席串行。
+ */
 const BUSY_CLI = new Map()
+const CONCURRENT_THREAD_CLIS = new Set(['claude', 'pi', 'opencode', 'kimi'])
+
+/** 这个子进程还算「在跑」吗（退出/被杀/已收尾/进程没了都算不在跑）。 */
+function childRunning(child) {
+  return Boolean(child) && child.exitCode === null && !child.killed && !child.turnSettled && processAlive(child.pid)
+}
+
+/** 某席位某线程槽里正在跑的 child（没有 / 已死 → null，顺手清掉死条目）。 */
+function busyChildFor(cli, threadKey) {
+  const map = BUSY_CLI.get(cli)
+  if (!map) return null
+  const slot = String(threadKey ?? '')
+  const child = map.get(slot)
+  if (!child) return null
+  if (!childRunning(child)) { map.delete(slot); return null }
+  return child
+}
+
+/** 某席位所有正在跑的 child（按槽）。 */
+function busyChildren(cli) {
+  const map = BUSY_CLI.get(cli)
+  if (!map) return []
+  for (const [slot, child] of [...map]) if (!childRunning(child)) map.delete(slot)
+  return [...map.values()]
+}
+
+/** 给某席位某线程槽登记一个 child（调用方负责在 release 时删除）。 */
+function setBusyChild(cli, threadKey, child) {
+  let map = BUSY_CLI.get(cli)
+  if (!map) { map = new Map(); BUSY_CLI.set(cli, map) }
+  map.set(String(threadKey ?? ''), child)
+}
+
+/** 某席位某线程槽里可插话的 child（claude stdin / pi rpc）。 */
+function steerableFor(cli, threadKey) {
+  const map = STEERABLE.get(cli)
+  if (!map) return null
+  const slot = String(threadKey ?? '')
+  const child = map.get(slot)
+  if (!child) return null
+  if (!childRunning(child)) { map.delete(slot); return null }
+  return child
+}
 /**
  * Which working directory each MiniMax Code session was created under.
  *
@@ -660,8 +709,23 @@ function memorySources(cli, config) {
   return found
 }
 
-/** cli -> running child that accepts a mid-turn message (claude stdin / pi rpc). */
+/** cli -> Map(threadKey -> running child) that accepts a mid-turn message (claude stdin / pi rpc). */
 const STEERABLE = new Map()
+
+/** 登记某席位某线程槽的可插话 child。 */
+function setSteerable(cli, threadKey, child) {
+  let map = STEERABLE.get(cli)
+  if (!map) { map = new Map(); STEERABLE.set(cli, map) }
+  map.set(String(threadKey ?? ''), child)
+}
+
+/** 摘掉某席位某线程槽的可插话 child（仅当还是它）。 */
+function clearSteerable(cli, threadKey, child) {
+  const map = STEERABLE.get(cli)
+  if (!map) return
+  const slot = String(threadKey ?? '')
+  if (map.get(slot) === child) map.delete(slot)
+}
 
 /**
  * L2「bot 能主动」: scheduled turns. A job is {id, cli, prompt, everyMinutes,
@@ -791,9 +855,9 @@ function botPermission(cli) {
 /** One scheduled turn, run through the plugin's own /chat endpoint. */
 async function runBotJob(job) {
   if (!SELF_PORT) return
-  const busy = BUSY_CLI.get(job.cli)
+  const busy = busyChildren(job.cli)[0]
   // Never fight a human turn: postpone instead of queueing behind it.
-  if (busy && busy.exitCode === null) {
+  if (busy) {
     job.nextAt = Date.now() + 5 * 60_000
     return
   }
@@ -1028,6 +1092,7 @@ function killAllChildren() {
   for (const child of LIVE_CHILDREN) killTree(child)
   LIVE_CHILDREN.clear()
   BUSY_CLI.clear()
+  STEERABLE.clear()
 }
 
 /** Cap a payload so one huge edit cannot blow up the stream. */
@@ -2372,9 +2437,7 @@ export async function runSetup(ctx, config, args) {
   if (unknown.length) throw new Error(`unknown agent: ${unknown.join(', ')}（可用：${AGENTS.map((agent) => agent.cli).join(' / ')}）`)
   if (!Object.keys(updates).length) throw new Error('apply 需要 paths 或 cwds；只想看现状请用 mode=check')
 
-  const busy = [...BUSY_CLI.entries()]
-    .filter(([, child]) => child && child.exitCode === null && processAlive(child.pid))
-    .map(([cli]) => cli)
+  const busy = [...BUSY_CLI.keys()].filter((cli) => busyChildren(cli).length > 0)
   if (busy.length) {
     throw new Error(`有 agent 正在跑（${busy.join(', ')}）：写配置会重启面板并打断它，等它答完或先点「停止」`)
   }
@@ -2634,20 +2697,21 @@ export function apply(ctx, rawConfig = {}) {
       const stopPing = () => clearInterval(ping)
       res.on('close', stopPing)
 
-      // One run per CLI at a time: a second process collides with the first
-      // (codex locks its thread store, openclaw locks its state database) and
-      // the user reads that as "it hung, then it errored" rather than "it is
-      // still working". Say so plainly and let the client's 停止 do the rest.
-      const previous = BUSY_CLI.get(cli)
-      // A killed child (taskkill, a crash, an unload that lost the handle) can
-      // leave exitCode === null behind and would then block this CLI forever
-      // ("上一轮还在跑" with nothing running). Ask the OS instead of trusting the
-      // in-memory handle.
-      const stillAlive = Boolean(previous) && previous.exitCode === null && !previous.killed && !previous.turnSettled && processAlive(previous.pid)
-      if (previous && !stillAlive) BUSY_CLI.delete(cli)
-      if (stillAlive) {
-        const seconds = Math.round((previous.panelStartedAt ? Date.now() - previous.panelStartedAt : 0) / 1000)
-        send({ kind: 'error', text: `${cli} 上一轮还在跑${seconds > 0 ? `（已 ${seconds} 秒）` : ''}——同一时间只能跑一个，先等它答完，或点「停止」再来。` })
+      // ★ 2026-12-31：按会话线程分槽（见 BUSY_CLI 注释）。
+      //   - 同一条会话正在跑 → 拒绝（同一个 CLI session 不能被两个进程同时 resume）；
+      //   - 别的会话正在跑：claude / pi / opencode / kimi 放行（各跑各的），
+      //     codex / mcode 仍整席串行（codex 的 thread store / state db 有写锁）。
+      //   A killed child (taskkill, a crash, an unload that lost the handle) can
+      //   leave exitCode === null behind; busyChildFor asks the OS instead of
+      //   trusting the in-memory handle.
+      const slotKey = panelThreadKey || ''
+      const sameThread = busyChildFor(cli, slotKey)
+      const seatBusy = !CONCURRENT_THREAD_CLIS.has(cli) ? (busyChildren(cli)[0] || null) : null
+      const blocked = sameThread || seatBusy
+      if (blocked) {
+        const seconds = Math.round((blocked.panelStartedAt ? Date.now() - blocked.panelStartedAt : 0) / 1000)
+        const what = blocked === sameThread ? '这条会话的上一轮' : `${cli} 上一轮`
+        send({ kind: 'error', text: `${what}还在跑${seconds > 0 ? `（已 ${seconds} 秒）` : ''}——同一时间只能跑一个，先等它答完，或点「停止」再来。` })
         send({ kind: 'done', code: 0 })
         res.end()
         return
@@ -3102,14 +3166,15 @@ export function apply(ctx, rawConfig = {}) {
       child.panelThreadKey = panelThreadKey || null
       child.panelTurnId = turnId
       LIVE_CHILDREN.add(child)
-      BUSY_CLI.set(cli, child)
+      setBusyChild(cli, slotKey, child)
       const startedStat = Date.now()
       const stat = botStat(cli)
       stat.turns += 1
       const release = () => {
         LIVE_CHILDREN.delete(child)
-        if (BUSY_CLI.get(cli) === child) BUSY_CLI.delete(cli)
-        if (STEERABLE.get(cli) === child) STEERABLE.delete(cli)
+        const map = BUSY_CLI.get(cli)
+        if (map && map.get(slotKey) === child) map.delete(slotKey)
+        clearSteerable(cli, slotKey, child)
       }
       /**
        * Close this turn's stdin: claude and pi keep it open only so a mid-turn
@@ -3117,12 +3182,12 @@ export function apply(ctx, rawConfig = {}) {
        * closed. Called when the turn's terminal event arrives.
        */
       const endInput = () => {
-        if (STEERABLE.get(cli) === child) STEERABLE.delete(cli)
+        clearSteerable(cli, slotKey, child)
         try { child.stdin?.end() } catch { /* already gone */ }
       }
 
       // stdin stays open on purpose: it is the channel a mid-turn message uses.
-      if (cli === 'claude' || cli === 'pi') STEERABLE.set(cli, child)
+      if (cli === 'claude' || cli === 'pi') setSteerable(cli, slotKey, child)
       if (claudeInput) {
         const content = [{ type: 'text', text: outgoing }]
         for (const image of images) {
@@ -3908,9 +3973,11 @@ export function apply(ctx, rawConfig = {}) {
     // 飞书跟随面板当前会话：入站消息落到 desktop-state 里 activeKey 指向的那条线程。
     desktop: desktopState,
     runTurn: runHeadlessChat,
-    isBusy: (cli) => {
-      const child = BUSY_CLI.get(cli)
-      return Boolean(child) && child.exitCode === null && !child.killed && !child.turnSettled && processAlive(child.pid)
+    // ★ 2026-12-31：按线程判断忙不忙 —— 飞书消息落在哪条线程，就只等那条线程；
+    //   别的会话在跑不影响（不再 15 分钟放弃：见 feishu-im waitForIdle）。
+    isBusy: (cli, threadKey) => {
+      if (threadKey === undefined || threadKey === null || threadKey === '') return busyChildren(cli).length > 0
+      return Boolean(busyChildFor(cli, threadKey))
     },
   })
   ctx.effect(() => {
@@ -4216,16 +4283,17 @@ const TERM_GEOM = { value: null, recent: [] }
       res.setHeader('content-type', 'application/json')
       res.end(JSON.stringify({
         ok: true,
-        busy: [...BUSY_CLI.entries()].map(([cli, child]) => ({
+        busy: [...BUSY_CLI.entries()].flatMap(([cli, map]) => [...(map || new Map()).entries()].map(([slot, child]) => ({
           cli,
+          slot: slot || null,
           pid: child?.pid ?? null,
           threadKey: child?.panelThreadKey || null,
           turnId: child?.panelTurnId || null,
-          running: Boolean(child) && child.exitCode === null && !child.killed && !child.turnSettled && Boolean(processAlive(child?.pid)),
-        })),
+          running: childRunning(child),
+        }))),
         turns: [...APPROVAL_TURNS.keys()],
         parked: [...APPROVAL_CALLS.entries()].map(([id, call]) => ({ id, turnId: call.turnId, tool: call.tool })),
-        steerable: [...STEERABLE.keys()],
+        steerable: [...STEERABLE.entries()].flatMap(([cli, map]) => [...(map || new Map()).keys()].map((slot) => ({ cli, threadKey: slot || null }))),
         liveChildren: LIVE_CHILDREN.size,
         // Terminal panes: which CLI each open pty belongs to, plus whatever the
         // browser last reported about itself (stage / rows / frames).
@@ -4466,9 +4534,7 @@ const TERM_GEOM = { value: null, recent: [] }
           // Bot view: works, has worked today, and how the last turn ended.
           bot: (() => {
             const stat = botStat(item.cli)
-            const prevChild = BUSY_CLI.get(item.cli)
-            const running = Boolean(prevChild) && prevChild.exitCode === null && !prevChild.killed && !prevChild.turnSettled && processAlive(prevChild.pid)
-            if (prevChild && !running) BUSY_CLI.delete(item.cli)
+            const running = busyChildren(item.cli).length > 0
             return {
               turnsToday: stat.turns,
               lastAt: stat.lastAt,
@@ -4656,14 +4722,17 @@ const TERM_GEOM = { value: null, recent: [] }
       try {
         // 面板刷新过之后会忘记「这一轮还在跑」。把它一并带出去，前端据此把
         // 发送键变回「停止」——否则没人看得见的孤儿进程就只能等它自己结束。
-        const child = BUSY_CLI.get(cli)
-        const alive = Boolean(child) && child.exitCode === null && !child.killed && !child.turnSettled && processAlive(child.pid)
-        if (!alive && child) BUSY_CLI.delete(cli)
-        const running = alive
-          ? { running: true, seconds: Math.round((Date.now() - (child.panelStartedAt ?? Date.now())) / 1000), threadKey: child.panelThreadKey || null, turnId: child.panelTurnId || null }
+        // ★ 2026-12-31：现在一个席位可以有多条会话在跑 → 返回 runs（全部）；running 留作兼容（第一条）。
+        const runs = busyChildren(cli).map((child) => ({
+          threadKey: child.panelThreadKey || null,
+          turnId: child.panelTurnId || null,
+          seconds: Math.round((Date.now() - (child.panelStartedAt ?? Date.now())) / 1000),
+        }))
+        const running = runs.length
+          ? { running: true, ...runs[0] }
           : { running: false, seconds: 0 }
         await refreshRouter(config)
-        res.end(JSON.stringify({ ok: true, running, ...cliModels(cli, { codexPath: config.codexPath, cwd, config }) }))
+        res.end(JSON.stringify({ ok: true, running, runs, ...cliModels(cli, { codexPath: config.codexPath, cwd, config }) }))
       } catch (error) {
         res.end(JSON.stringify({ ok: false, error: error.message }))
       }
@@ -4814,13 +4883,12 @@ const TERM_GEOM = { value: null, recent: [] }
         res.end(JSON.stringify({ ok: false, error: 'text is required' }))
         return
       }
-      const child = STEERABLE.get(cli)
-      if (!child || child.exitCode !== null || child.killed || !processAlive(child.pid)) {
-        STEERABLE.delete(cli)
+      const wantedThread = typeof body.threadKey === 'string' ? body.threadKey.trim() : ''
+      const child = steerableFor(cli, wantedThread || '')
+      if (!child || !childRunning(child)) {
         res.end(JSON.stringify({ ok: false, reason: 'idle', error: '这一轮已经不在跑了' }))
         return
       }
-      const wantedThread = typeof body.threadKey === 'string' ? body.threadKey.trim() : ''
       if (wantedThread && child.panelThreadKey && wantedThread !== child.panelThreadKey) {
         res.end(JSON.stringify({ ok: false, reason: 'thread-mismatch', error: '正在运行的是另一条会话，这条消息不能插进去' }))
         return
@@ -4866,12 +4934,18 @@ const TERM_GEOM = { value: null, recent: [] }
         return
       }
       const cli = body.cli
-      const child = BUSY_CLI.get(cli)
-      if (!child || child.exitCode !== null || child.killed) {
-        res.end(JSON.stringify({ ok: true, running: false }))
+      const wantedThread = typeof body.threadKey === 'string' ? body.threadKey.trim() : ''
+      const map = BUSY_CLI.get(cli)
+      // ★ 2026-12-31：按线程槽取（按会话点击「停止」只停这一条会话的回合）。
+      let child = null
+      if (map) {
+        if (wantedThread) child = map.get(wantedThread) || null
+        else child = [...map.values()].find((item) => childRunning(item)) || null
+      }
+      if (!child || !childRunning(child)) {
+        res.end(JSON.stringify({ ok: true, running: false, runs: busyChildren(cli).map((item) => item.panelThreadKey || null) }))
         return
       }
-      const wantedThread = typeof body.threadKey === 'string' ? body.threadKey.trim() : ''
       if (wantedThread && child.panelThreadKey && wantedThread !== child.panelThreadKey) {
         res.end(JSON.stringify({ ok: false, running: true, reason: 'thread-mismatch', error: '正在运行的是另一条会话，没有停止它' }))
         return
