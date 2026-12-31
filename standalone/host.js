@@ -69,7 +69,13 @@
             var items = [h('span', { className: 'pt-ico', key: 'i' }, Ico ? h(Ico, { size: 16 }) : null),
                          h('span', { className: 'pt-label', key: 't' }, e.label)];
             if (Trailing) items.push(h(Trailing, { wide: false, key: 'u' }));
-            return h('div', { key: e.id, className: 'pt-item' + (e.id === cur ? ' on' : ''), onClick: function () { setCur(e.id) } }, items);
+            return h('button', {
+              key: e.id,
+              type: 'button',
+              className: 'pt-item' + (e.id === cur ? ' on' : ''),
+              'aria-current': e.id === cur ? 'page' : undefined,
+              onClick: function () { setCur(e.id) },
+            }, items);
           }),
           h('div', { className: 'pt-foot', key: 'foot' },
             h('span', { className: 'pt-foot-name' }, 'Linux PI TOWER'),

@@ -1,6 +1,6 @@
 /* Linux PI TOWER 独立壳 · 主题 token（unslop：石墨中性灰 + 琥珀信号色）
    中性阶：sidebar #0f0f10 / 页面 #141415 / 卡片 #19191b / 抬起 #232325
-   文本三档：primary #ededed · secondary #a1a1a6 · muted #85858b
+   文本三档：primary #ededed · secondary #a1a1a6 · muted #8e8e93
    唯一强调色：琥珀 #e0a83c（只给选中态、主操作、一个关键数字） */
 :root{
   --dsw-bg:#141415;
@@ -8,7 +8,7 @@
   --dsw-bg-elevated:#1f1f22;
   --dsw-text-primary:#ededed;
   --dsw-text-secondary:#a1a1a6;
-  --dsw-text-muted:#85858b;
+  --dsw-text-muted:#8e8e93;
   --dsw-border:rgba(237,237,237,.08);
   --dsw-alias-border-l1:rgba(237,237,237,.08);
   --dsw-alias-border-l2:rgba(237,237,237,.14);
@@ -18,11 +18,11 @@
   --dsw-alias-interactive-bg-hover:#232325;
   --dsw-alias-label-primary:#ededed;
   --dsw-alias-label-secondary:#a1a1a6;
-  --dsw-alias-label-tertiary:#85858b;
+  --dsw-alias-label-tertiary:#8e8e93;
   --dsw-alias-state-business-primary:#e0a83c;
   --dsw-alias-state-error-primary:#e5484d;
   --dsw-focus-ring-color:#e0a83c;
-  --dsw-font-family:"Noto Sans CJK SC","Source Han Sans SC","PingFang SC","Microsoft YaHei",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+  --dsw-font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","Noto Sans CJK SC","Source Han Sans SC","Microsoft YaHei",system-ui,"Segoe UI",Roboto,sans-serif;
   --dsw-font-mono:ui-monospace,SFMono-Regular,Menlo,"Noto Sans Mono",Consolas,monospace;
   --dsw-radius-lg:8px;
   --dsw-radius-xl:12px;
@@ -30,18 +30,23 @@
   --dsw-specific-input-major:#1f1f22;
   --pt-accent:#e0a83c;
 }
+html{color-scheme:dark}
 html,body{height:100%;margin:0;background:var(--dsw-bg);color:var(--dsw-text-primary);font-family:var(--dsw-font-family);-webkit-font-smoothing:antialiased;line-break:strict}
 #root{height:100%}
 .pt-shell{display:flex;height:100%}
 .pt-side{width:232px;flex:none;border-right:1px solid var(--dsw-border);background:#0f0f10;display:flex;flex-direction:column;padding:16px 8px 12px;gap:2px;overflow:auto}
 .pt-side h1{font-size:13px;font-weight:500;color:var(--dsw-text-secondary);margin:0 8px 12px;letter-spacing:0}
-.pt-item{display:flex;align-items:center;gap:10px;height:36px;padding:0 8px;border-radius:8px;cursor:pointer;color:var(--dsw-text-secondary);font-size:13px;user-select:none;transition:background .12s,color .12s}
+.pt-item{display:flex;align-items:center;gap:10px;width:100%;height:36px;padding:0 8px;border:0;border-radius:8px;background:none;cursor:pointer;color:var(--dsw-text-secondary);font:inherit;font-size:13px;text-align:left;user-select:none;transition:background .12s,color .12s}
+.pt-item:focus-visible{outline:2px solid var(--dsw-focus-ring-color,#e0a83c);outline-offset:2px}
+.pt-item:active{background:var(--dsw-alias-card-fill-hover)}
 .pt-item:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-text-primary)}
 .pt-item.on{background:var(--dsw-alias-card-fill-hover);color:var(--dsw-text-primary);box-shadow:inset 2px 0 0 var(--pt-accent)}
 .pt-item .pt-ico{display:inline-flex;width:18px;height:18px;align-items:center;justify-content:center;flex:0 0 18px}
 .pt-item .pt-label{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .pt-foot{margin-top:auto;padding:12px 8px 0;border-top:1px solid var(--dsw-border);display:flex;align-items:baseline;justify-content:space-between;gap:6px;font-size:11px;color:var(--dsw-text-muted);letter-spacing:0;user-select:none}
 .pt-foot-name{font-weight:500;color:var(--dsw-text-secondary)}
-.pt-foot-ver{font-family:var(--dsw-font-mono);font-size:10px;font-variant-numeric:tabular-nums}
+.pt-foot-ver{font-family:var(--dsw-font-mono);font-size:11px;font-variant-numeric:tabular-nums}
 .pt-main{flex:1;min-width:0;overflow:auto;position:relative;background:var(--dsw-bg)}
 .pt-missing{padding:32px;color:var(--dsw-text-muted)}
+
+@media (prefers-reduced-motion: reduce){*{animation-duration:.001ms!important;animation-iteration-count:1!important;transition-duration:.001ms!important}}

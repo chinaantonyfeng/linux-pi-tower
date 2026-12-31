@@ -1019,7 +1019,7 @@ window.__ModuleLoader__.load({
     // third-party packages, so this is a small self-contained block parser.
     const MONO = 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
     const RULE = '1px solid var(--dsw-border, rgba(237,237,237,0.28))';
-    const FAINT = 'var(--dsw-text-muted, #85858b)';
+    const FAINT = 'var(--dsw-text-muted, #8e8e93)';
 
     /** 复制文本兜底：局域网 HTTP 不是安全上下文，navigator.clipboard 往往不存在，退回 execCommand。 */
     const fallbackCopyText = (value) => {
@@ -1399,7 +1399,7 @@ function menuIcon(name) {
               const def = ctx.footnotes?.get(id);
               push(h('sup', {
                 key: key(), title: def || `脚注 ${id}`,
-                style: { fontSize: '10px', padding: '0 2px', color: FAINT },
+                style: { fontSize: '11px', padding: '0 2px', color: FAINT },
               }, `[${id}]`));
               i = close + 1;
               continue;
@@ -2774,13 +2774,17 @@ function menuIcon(name) {
 .ap-side.is-busy > svg, .ap-side.is-busy > img{animation:ap-pulse 1.1s ease-in-out infinite}
 .ap-side-ring{position:absolute;right:-1px;top:-1px;width:7px;height:7px;border-radius:50%;background:#e0a83c;border:1px solid rgba(0,0,0,.6);box-shadow:0 0 0 2px #141415;animation:ap-pulse 1.1s ease-in-out infinite;pointer-events:none}
 .ap-side-float{position:fixed;z-index:2147483000;width:14px;height:14px;border-radius:50%;border:1.8px solid transparent;border-top-color:#e0a83c;border-right-color:rgba(224,168,60,.45);animation:ap-spin .85s linear infinite;pointer-events:none;filter:drop-shadow(0 0 3px rgba(224,168,60,.55))}
-.ap-hud{position:fixed;left:50%;transform:translateX(-50%);top:8px;z-index:2147482000;display:none;flex-direction:column;gap:6px;align-items:center;pointer-events:none}
-.ap-hud-chip{display:flex;align-items:center;gap:7px;padding:6px 11px 6px 9px;border-radius:8px;font-size:11.5px;line-height:1;color:var(--dsw-text-primary,#ededed);background:var(--dsw-bg-surface,#19191b);border:1px solid var(--dsw-border,rgba(237,237,237,.14));box-shadow:0 4px 12px rgba(0,0,0,.3)}
+.ap-hud{position:fixed;left:8px;bottom:48px;z-index:2147482000;display:none;flex-direction:column;gap:6px;align-items:flex-start;pointer-events:none;max-width:216px}
+.ap-hud-chip{display:flex;align-items:center;gap:6px;padding:5px 9px;border-radius:8px;font-size:11px;line-height:1;color:var(--dsw-text-primary,#ededed);background:var(--dsw-bg-surface,#19191b);border:1px solid var(--dsw-border,rgba(237,237,237,.14));box-shadow:0 4px 12px rgba(0,0,0,.3);max-width:100%;box-sizing:border-box;white-space:nowrap;overflow:hidden}
 .ap-hud-dot{width:8px;height:8px;border-radius:50%;border:1.6px solid rgba(224,168,60,.3);border-top-color:#e0a83c;animation:ap-spin .85s linear infinite}
 .ap-hud-chip b{font-weight:600;letter-spacing:.02em}
 .ap-hud-time{opacity:.62;font-variant-numeric:tabular-nums}
 @keyframes ap-spin{to{transform:rotate(360deg)}}
 @keyframes ap-pulse{0%,100%{opacity:.28}50%{opacity:.85}}
+@media (prefers-reduced-motion: reduce){
+.ap-work-spin,.ap-side.is-busy > svg,.ap-side.is-busy > img,.ap-side-ring,.ap-side-float,.ap-hud-dot,.ap-chip-dot.work,.ap-health-dot.is-work,.ap-think-live{animation:none!important}
+.ap-side-ring,.ap-side-float,.ap-chip-dot.work,.ap-health-dot.is-work{opacity:1!important}
+}
 /* 产物灯箱：挂在 document.body 上（面板之外），所以样式必须在这里 */
 .ap-art-lb{position:fixed;inset:0;z-index:2147483600;display:flex;flex-direction:column;background:rgba(0,0,0,.84)}
 .ap-art-lb-bar{flex:0 0 auto;display:flex;align-items:center;gap:8px;padding:8px 12px;color:#ededed;font-size:12px;background:rgba(0,0,0,.55)}
@@ -2792,7 +2796,7 @@ function menuIcon(name) {
 .ap-art-lb-img{display:block;height:auto;cursor:zoom-out;background:rgba(255,255,255,.04)}
 /* 「＋」菜单：挂在 document.body 上（面板之外），所以样式必须在这里 */
 .ap-plus{position:fixed;z-index:2147483500;width:300px;max-width:calc(100vw - 16px);max-height:min(70vh,520px);overflow:auto;box-sizing:border-box;padding:6px;border:1px solid var(--dsw-border,rgba(237,237,237,.12));border-radius:12px;background:var(--dsw-bg-surface,#19191b);box-shadow:0 12px 32px rgba(0,0,0,.38);color:var(--dsw-text-primary,#ededed);font-size:13px}
-.ap-plus-sec{padding:7px 10px 4px;font-size:11px;letter-spacing:.04em;color:var(--dsw-text-muted,#85858b)}
+.ap-plus-sec{padding:7px 10px 4px;font-size:11px;letter-spacing:.04em;color:var(--dsw-text-muted,#8e8e93)}
 .ap-plus-row{display:flex;align-items:center;gap:10px;width:100%;padding:7px 10px;border:none;border-radius:8px;background:none;color:inherit;font:inherit;text-align:left;cursor:pointer}
 .ap-plus-row:hover:not(:disabled),.ap-plus-row.is-on{background:rgba(237,237,237,.07)}
 .ap-plus-row:disabled{opacity:.42;cursor:default}
@@ -2800,16 +2804,16 @@ function menuIcon(name) {
 .ap-plus-row:hover:not(:disabled) .ap-plus-ico,.ap-plus-row.is-on .ap-plus-ico{color:var(--dsw-text-primary,#ededed)}
 .ap-plus-text{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:1px}
 .ap-plus-name{line-height:1.3}
-.ap-plus-hint{font-size:11px;line-height:1.35;color:var(--dsw-text-muted,#85858b)}
+.ap-plus-hint{font-size:11px;line-height:1.35;color:var(--dsw-text-muted,#8e8e93)}
 /* 模型 + 思考深度二合一选择器（v107）：挂在 document.body 上，样式必须在这里 */
 .ap-mp{position:fixed;z-index:2147483500;width:340px;max-width:calc(100vw - 16px);max-height:min(76vh,560px);overflow:auto;box-sizing:border-box;padding:8px;border:1px solid var(--dsw-border,rgba(237,237,237,.12));border-radius:12px;background:var(--dsw-bg-surface,#19191b);box-shadow:0 12px 32px rgba(0,0,0,.38);color:var(--dsw-text-primary,#ededed);font-size:13px}
-.ap-mp-sec{display:flex;align-items:baseline;justify-content:space-between;gap:8px;padding:6px 6px 4px;font-size:11px;letter-spacing:.04em;color:var(--dsw-text-muted,#85858b)}
+.ap-mp-sec{display:flex;align-items:baseline;justify-content:space-between;gap:8px;padding:6px 6px 4px;font-size:11px;letter-spacing:.04em;color:var(--dsw-text-muted,#8e8e93)}
 .ap-mp-val{color:var(--dsw-text-secondary,#a1a1a6);letter-spacing:0}
 .ap-mp-list{display:flex;flex-direction:column;gap:1px;max-height:260px;overflow:auto}
 .ap-mp-row{display:flex;align-items:center;gap:8px;width:100%;padding:6px 8px;border:none;border-radius:8px;background:none;color:inherit;font:inherit;text-align:left;cursor:pointer}
 .ap-mp-row:hover,.ap-mp-row.is-on{background:rgba(237,237,237,.07)}
 .ap-mp-name{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.ap-mp-hint{flex:0 0 auto;font-size:11px;color:var(--dsw-text-muted,#85858b)}
+.ap-mp-hint{flex:0 0 auto;font-size:11px;color:var(--dsw-text-muted,#8e8e93)}
 .ap-mp-check{flex:0 0 auto;color:var(--ap-tint,#a1a1a6);font-size:12px}
 .ap-mp-custom{display:flex;gap:6px;padding:4px 4px 2px}
 .ap-mp-input{flex:1 1 auto;min-width:0;padding:4px 8px;border-radius:7px;border:1px solid var(--dsw-border,rgba(237,237,237,.12));background:var(--dsw-specific-input-major,rgba(237,237,237,.04));color:var(--dsw-text-primary,#ededed);font:inherit;font-size:12px}
@@ -2817,18 +2821,18 @@ function menuIcon(name) {
 .ap-mp-go:disabled{opacity:.4;cursor:default}
 .ap-mp-slide{padding:2px 6px 6px}
 .ap-mp-range{width:100%;accent-color:var(--ap-tint,#a1a1a6);cursor:pointer}
-.ap-mp-ticks{display:flex;justify-content:space-between;margin-top:2px;font-size:10px;color:var(--dsw-text-muted,#85858b)}
+.ap-mp-ticks{display:flex;justify-content:space-between;margin-top:2px;font-size:11px;color:var(--dsw-text-muted,#8e8e93)}
 .ap-mp-tick{white-space:nowrap}
 .ap-mp-tick.is-on{color:var(--dsw-text-primary,#ededed);font-weight:600}
-.ap-mp-empty{padding:2px 6px 8px;font-size:11.5px;color:var(--dsw-text-muted,#85858b)}
+.ap-mp-empty{padding:2px 6px 8px;font-size:11.5px;color:var(--dsw-text-muted,#8e8e93)}
 .ap-mp-foot{display:flex;align-items:center;gap:8px;padding:6px 4px 2px;border-top:1px solid var(--dsw-border,rgba(237,237,237,.08));margin-top:4px}
 .ap-mp-def{flex:0 0 auto;padding:4px 10px;border-radius:7px;border:1px solid var(--dsw-border,rgba(237,237,237,.14));background:rgba(237,237,237,.1);color:inherit;font:inherit;font-size:12px;cursor:pointer}
 .ap-mp-def:hover{background:rgba(237,237,237,.2)}
-.ap-mp-msg{flex:1 1 auto;min-width:0;font-size:11px;line-height:1.4;color:var(--dsw-text-muted,#85858b)}
+.ap-mp-msg{flex:1 1 auto;min-width:0;font-size:11px;line-height:1.4;color:var(--dsw-text-muted,#8e8e93)}
 /* 飞书接入抽屉里的按钮（.btn / .pri / .danger），只作用于抽屉自身 */
 .ap-fs .btn{padding:5px 12px;border-radius:7px;border:1px solid rgba(237,237,237,.14);background:rgba(237,237,237,.1);color:inherit;cursor:pointer;font-size:12px}
 .ap-fs .btn.pri{background:#e0a83c;border-color:#e0a83c;color:#141415}
-.ap-fs .btn.danger{color:#dc2626;border-color:rgba(220,38,38,.4)}
+.ap-fs .btn.danger{color:#f07075;border-color:rgba(240,112,117,.45)}
 .ap-fs .btn:disabled{opacity:.45;cursor:default}
 `;
 
@@ -2875,13 +2879,13 @@ function menuIcon(name) {
 .ap-art-tile.is-archive{color:#e5b04a}
 .ap-art-info{display:flex;flex:1 1 auto;flex-direction:column;justify-content:center;gap:2px;min-width:0}
 .ap-art-name{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:var(--dsw-font-family,inherit);font-size:13px;font-weight:500;line-height:20px;color:var(--dsw-alias-label-primary,#ededed)}
-.ap-art-desc{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:var(--dsw-font-family,inherit);font-size:10px;font-weight:400;line-height:16px;color:var(--dsw-alias-label-tertiary,#85858b);font-variant-numeric:tabular-nums}
+.ap-art-desc{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:var(--dsw-font-family,inherit);font-size:11px;font-weight:400;line-height:16px;color:var(--dsw-alias-label-tertiary,#8e8e93);font-variant-numeric:tabular-nums}
 .ap-art-desc-b{display:none}
 .ap-art.is-click:hover .ap-art-desc-a{display:none}
 .ap-art.is-click:hover .ap-art-desc-b{display:inline;color:var(--dsw-alias-label-secondary,#a1a1a6)}
 @media (hover:none){.ap-art.is-click .ap-art-desc-a{display:none}.ap-art.is-click .ap-art-desc-b{display:inline}}
 .ap-art-actions{display:inline-flex;flex:none;align-items:center;gap:2px}
-.ap-art-ico{display:inline-grid;place-items:center;width:30px;height:30px;padding:0;border:0;border-radius:8px;background:transparent;color:var(--dsw-alias-label-tertiary,#85858b);font:inherit;line-height:0;text-decoration:none;cursor:pointer;opacity:.8;transition:background-color .12s ease,color .12s ease,opacity .12s ease}
+.ap-art-ico{display:inline-grid;place-items:center;width:30px;height:30px;padding:0;border:0;border-radius:8px;background:transparent;color:var(--dsw-alias-label-tertiary,#8e8e93);font:inherit;line-height:0;text-decoration:none;cursor:pointer;opacity:.8;transition:background-color .12s ease,color .12s ease,opacity .12s ease}
 .ap-art-ico svg{display:block;width:16px;height:16px}
 .ap-art:hover .ap-art-ico{opacity:1}
 .ap-art-ico:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(255,255,255,.08));color:var(--dsw-alias-label-primary,#ededed)}
@@ -2906,18 +2910,18 @@ function menuIcon(name) {
 .ap-art-view-audio{width:100%;max-width:700px}
 .ap-art-view-note{padding:24px;color:#a1a1a6;font-size:13px}
 .ap-art-view-err{flex:0 0 auto;padding:8px 14px;color:#f0a3a6;font-size:12px}
-.ap-art-drawer-head{padding:4px 0 8px;font-size:12px;line-height:18px;color:var(--dsw-alias-label-tertiary,#85858b)}
+.ap-art-drawer-head{padding:4px 0 8px;font-size:12px;line-height:18px;color:var(--dsw-alias-label-tertiary,#8e8e93)}
 /* 本轮产物（交付物卡片）：这一轮新写/改过的文件，点卡片即看。标题 = 「本轮产物 [2]  ……  点卡片即可查看」。 */
 .ap-turn-arts{margin:12px 0 2px;min-width:0}
-.ap-turn-arts-head{display:flex;align-items:center;gap:6px;padding:0 2px 6px;font-size:12px;line-height:18px;color:var(--dsw-alias-label-tertiary,#85858b)}
+.ap-turn-arts-head{display:flex;align-items:center;gap:6px;padding:0 2px 6px;font-size:12px;line-height:18px;color:var(--dsw-alias-label-tertiary,#8e8e93)}
 .ap-turn-arts-title{color:var(--dsw-alias-label-secondary,#a1a1a6);font-weight:500}
-.ap-turn-arts-count{display:inline-grid;place-items:center;min-width:18px;height:18px;padding:0 5px;box-sizing:border-box;border-radius:9px;background:var(--dsw-alias-card-tile-fill,rgba(237,237,237,.06));color:var(--dsw-alias-label-tertiary,#85858b);font-size:11px;line-height:1;font-variant-numeric:tabular-nums}
-.ap-turn-arts-tip{margin-left:auto;font-size:11px;color:var(--dsw-alias-label-tertiary,#85858b)}
+.ap-turn-arts-count{display:inline-grid;place-items:center;min-width:18px;height:18px;padding:0 5px;box-sizing:border-box;border-radius:9px;background:var(--dsw-alias-card-tile-fill,rgba(237,237,237,.06));color:var(--dsw-alias-label-tertiary,#8e8e93);font-size:11px;line-height:1;font-variant-numeric:tabular-nums}
+.ap-turn-arts-tip{margin-left:auto;font-size:11px;color:var(--dsw-alias-label-tertiary,#8e8e93)}
 /* OpenUI 卡片（试点）：同源 iframe 装官方渲染器；高度由画框自己量好回传。 */
 .ap-turn.has-openui .ap-col{flex:1 1 auto;width:100%;min-width:0}
 .ap-openui{width:100%;margin:8px 0 2px;min-width:0}
 .ap-openui-frame{display:block;width:100%;min-height:64px;border:none;border-radius:12px;background:transparent;overflow:hidden}
-.ap-openui-note{margin-top:6px;font-size:11.5px;color:var(--dsw-text-muted,#85858b)}
+.ap-openui-note{margin-top:6px;font-size:11.5px;color:var(--dsw-text-muted,#8e8e93)}
 .ap-openui-err{margin-bottom:6px;padding:8px 10px;border:1px solid rgba(255,120,140,.4);border-radius:9px;background:rgba(122,42,51,.25);color:#ffd7dc;font-size:11.5px;white-space:pre-wrap;word-break:break-word}
 `;
 
@@ -2927,28 +2931,28 @@ function menuIcon(name) {
 .ap-head{display:flex;align-items:center;gap:10px;padding:12px 18px;flex:0 0 auto;border-bottom:1px solid var(--dsw-border,rgba(237,237,237,.08));flex-wrap:wrap}
 .ap-icon{width:22px;height:22px;border-radius:6px;object-fit:contain;flex:0 0 auto}
 .ap-title{font-weight:650;font-size:13.5px;letter-spacing:.2px}
-.ap-statusline{display:flex;gap:10px;align-items:center;justify-content:center;flex-wrap:wrap;width:calc(100% - 80px);max-width:calc(var(--ap-content,912px) - 80px);margin:0 auto 10px;padding:0;box-sizing:border-box;font-size:11px;color:var(--dsw-text-muted,#85858b);font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+.ap-statusline{display:flex;gap:10px;align-items:center;justify-content:center;flex-wrap:wrap;width:calc(100% - 80px);max-width:calc(var(--ap-content,912px) - 80px);margin:0 auto 10px;padding:0;box-sizing:border-box;font-size:11px;color:var(--dsw-text-muted,#8e8e93);font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
 .ap-status{font-size:11.5px;color:var(--dsw-text-secondary,#a1a1a6);padding:2px 8px;border-radius:6px;background:rgba(237,237,237,.06)}
-.ap-ver{font-size:10px;color:var(--dsw-text-muted,#85858b);font-family:ui-monospace,monospace;opacity:.8}
+.ap-ver{font-size:11px;color:var(--dsw-text-muted,#8e8e93);font-family:ui-monospace,monospace;opacity:1}
 /* The console's own name: small and quiet, it is a signature, not a heading. */
-.ap-brand{flex:0 0 auto;font-size:11px;letter-spacing:0;color:var(--dsw-text-muted,#85858b);opacity:1;padding:0;border:0;border-radius:0}
+.ap-brand{flex:0 0 auto;font-size:11px;letter-spacing:0;color:var(--dsw-text-muted,#8e8e93);opacity:1;padding:0;border:0;border-radius:0}
 /* 体检：把「为什么这个 agent 用不了」说清楚，而不是甩一段报错。
    ★ 它是盖在对话上的一层浮层（.ap-body-wrap 是 relative），不是行内的一个
    flex 兄弟 —— 早先那样写会把它塞进横向 flex 里，直接把对话挤成一条窄栏。 */
 .ap-health{position:absolute;top:6px;left:0;right:0;margin:0 auto;z-index:6;width:calc(100% - 80px);max-width:calc(var(--ap-content,912px) - 80px);box-sizing:border-box;padding:8px 10px;border:1px solid var(--dsw-border,rgba(237,237,237,.12));border-radius:10px;background:var(--dsw-bg-surface,#19191b);box-shadow:0 10px 28px rgba(0,0,0,.35);display:flex;flex-direction:column;gap:4px;max-height:60%;overflow:auto}
-.ap-health-line{font-size:11.5px;color:var(--dsw-text-muted,#85858b)}
-.ap-health-line.is-bad{color:#e5484d}
+.ap-health-line{font-size:11.5px;color:var(--dsw-text-muted,#8e8e93)}
+.ap-health-line.is-bad{color:#f07075}
 .ap-health-row{display:flex;align-items:baseline;gap:8px;font-size:11.5px;line-height:1.7;min-width:0}
-.ap-health-dot{flex:0 0 auto;width:7px;height:7px;border-radius:50%;background:#85858b}
+.ap-health-dot{flex:0 0 auto;width:7px;height:7px;border-radius:50%;background:#8e8e93}
 .ap-health-dot.is-ok{background:#4cc38a}
 .ap-health-dot.is-bad{background:#e5484d}
 .ap-health-dot.is-warn{background:#d9a441}
 .ap-health-name{flex:0 0 auto;min-width:74px;color:var(--dsw-text-primary,#ededed)}
 .ap-health-ver{flex:0 0 auto;min-width:64px;color:var(--dsw-text-secondary,#a1a1a6);font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
-.ap-health-hint{flex:1 1 auto;min-width:0;color:var(--dsw-text-muted,#85858b);word-break:break-word}
-.ap-health-bot{flex:0 0 auto;color:var(--dsw-text-muted,#85858b);font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:11px}
+.ap-health-hint{flex:1 1 auto;min-width:0;color:var(--dsw-text-muted,#8e8e93);word-break:break-word}
+.ap-health-bot{flex:0 0 auto;color:var(--dsw-text-muted,#8e8e93);font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:11px}
 .ap-health-hint.is-bad{color:#e5484d}
-.ap-health-mem{flex:0 0 auto;max-width:46%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:10.5px;color:#e0a83c;opacity:.85}
+.ap-health-mem{flex:0 0 auto;max-width:46%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px;color:#e0a83c;opacity:.85}
 .ap-health-row.is-self{background:rgba(237,237,237,.10);border-radius:6px;padding:0 4px;margin:0 -4px}
 /* Chip badge: closed-state signal, so "someone is working / broken" needs no click. */
 .ap-chip-dot{display:none;width:6px;height:6px;border-radius:50%;margin-right:5px;vertical-align:middle}
@@ -2957,7 +2961,7 @@ function menuIcon(name) {
 .ap-health-dot.is-work{background:#e0a83c;animation:ap-pulse 1.2s ease-in-out infinite}
 /* L2：自动任务与主动汇报 */
 .ap-bots{margin-top:6px;padding-top:6px;border-top:1px solid var(--dsw-border,rgba(237,237,237,.06));display:flex;flex-direction:column;gap:4px}
-.ap-bots-head{display:flex;align-items:center;justify-content:space-between;font-size:11px;letter-spacing:.06em;color:var(--dsw-text-muted,#85858b)}
+.ap-bots-head{display:flex;align-items:center;justify-content:space-between;font-size:11px;letter-spacing:.06em;color:var(--dsw-text-muted,#8e8e93)}
 .ap-bot-row{display:flex;align-items:baseline;gap:8px;font-size:11.5px;min-width:0}
 .ap-bot-actions{margin-left:auto;display:flex;gap:6px;flex:0 0 auto}
 .ap-bot-inbox{margin-top:4px;display:flex;flex-direction:column;gap:2px}
@@ -2966,13 +2970,17 @@ function menuIcon(name) {
 .ap-persona-text{width:100%;box-sizing:border-box;resize:vertical;font:inherit;font-size:11.5px;line-height:1.6;color:var(--dsw-text-primary,#ededed);background:var(--dsw-specific-input-major,rgba(237,237,237,.10));border:1px solid var(--dsw-border,rgba(237,237,237,.1));border-radius:8px;padding:6px 8px;outline:none}
 .ap-persona-text:focus{border-color:var(--ap-tint-line,rgba(237,237,237,.5))}
 /* 主动汇报：它是它自己跑出来的，标一下，免得被误读成你问出来的。 */
-.ap-proactive{display:inline-block;margin:0 0 6px;padding:1px 6px;border-radius:4px;border:1px solid rgba(224,168,60,.45);color:#e0a83c;font-size:10.5px;letter-spacing:0}
+.ap-proactive{display:inline-block;margin:0 0 6px;padding:1px 6px;border-radius:4px;border:1px solid rgba(224,168,60,.45);color:#e0a83c;font-size:11px;letter-spacing:0}
 .ap-actions{margin-left:auto;display:flex;gap:6px;flex-wrap:wrap}
 .ap-history-search{padding:4px 14px 6px}
 .ap-history-search input{width:100%;box-sizing:border-box;padding:6px 10px;border-radius:8px;border:1px solid var(--dsw-border,rgba(237,237,237,.12));background:var(--dsw-bg-surface,rgba(237,237,237,.035));color:inherit;font:inherit;font-size:12px;outline:none}
 .ap-history-search input:focus{border-color:var(--ap-tint)}
 .ap-chip{padding:4px 10px;border-radius:6px;border:1px solid var(--dsw-border,rgba(237,237,237,.1));background:transparent;color:var(--dsw-text-secondary,#a1a1a6);font:inherit;font-size:12px;cursor:pointer;transition:background .12s,color .12s,border-color .12s}
 .ap-chip:hover{background:rgba(237,237,237,.06);color:var(--dsw-text-primary,#ededed)}
+.ap-chip:active{background:rgba(237,237,237,.12)}
+.ap-chip:focus-visible{outline:2px solid var(--dsw-focus-ring-color,#e0a83c);outline-offset:2px}
+.ap-link:active{color:var(--dsw-text-primary,#ededed)}
+.btn:active:not(:disabled){filter:brightness(.9)}
 .ap-chip.is-on{background:rgba(224,168,60,.12);border-color:rgba(224,168,60,.4);color:#e0a83c}
 .ap-drawer{flex:0 0 auto;max-height:44%;overflow:auto;padding:6px 0 10px;border-bottom:1px solid var(--dsw-border,rgba(237,237,237,.08));background:rgba(237,237,237,.03)}
 .ap-body-wrap{flex:1 1 0;min-height:0;position:relative;display:flex;overflow:hidden}
@@ -2985,13 +2993,13 @@ function menuIcon(name) {
 .ap-jump{position:absolute;right:18px;bottom:14px;padding:6px 12px;border-radius:8px;border:1px solid var(--ap-tint-line);background:var(--dsw-bg-elevated,#1f1f22);color:var(--dsw-text-primary,#ededed);font-size:12px;font-weight:500;cursor:pointer;box-shadow:0 4px 14px rgba(0,0,0,.3);z-index:2}
 .ap-body::-webkit-scrollbar{width:9px}
 .ap-body::-webkit-scrollbar-thumb{background:rgba(237,237,237,.12);border-radius:9px}
-.ap-empty{margin:auto;text-align:center;color:var(--dsw-text-muted,#85858b);font-size:13px;padding:0 20px;width:100%;max-width:560px;box-sizing:border-box}
+.ap-empty{margin:auto;text-align:center;color:var(--dsw-text-muted,#8e8e93);font-size:13px;padding:0 20px;width:100%;max-width:560px;box-sizing:border-box}
 .ap-empty-title{font-weight:600;font-size:18px;color:var(--dsw-text-primary,#ededed);margin-bottom:8px}
 .ap-empty-good{font-size:13px;line-height:1.75;margin-bottom:18px;color:var(--dsw-text-secondary,#a1a1a6)}
 .ap-ex-list{display:flex;flex-direction:column;gap:10px;align-items:stretch;margin:0 auto 16px}
 .ap-ex{font:inherit;font-size:13.5px;line-height:1.6;text-align:left;padding:11px 14px;border-radius:10px;cursor:pointer;border:1px solid var(--dsw-border,rgba(237,237,237,.1));background:rgba(237,237,237,.07);color:var(--dsw-text-primary,#ededed)}
 .ap-ex:hover{background:rgba(237,237,237,.15);border-color:var(--ap-tint-line,rgba(237,237,237,.5))}
-.ap-empty-tip{font-size:11.5px;color:var(--dsw-text-muted,#85858b)}
+.ap-empty-tip{font-size:11.5px;color:var(--dsw-text-muted,#8e8e93)}
 /* 报错气泡：人话结论 + 建议，原始报错折叠 */
 .ap-err-title{font-weight:600}
 .ap-err-fix{margin-top:3px;color:var(--dsw-text-secondary,#a1a1a6)}
@@ -3033,19 +3041,19 @@ function menuIcon(name) {
 .ap-act-head{display:flex;align-items:center;gap:6px;width:100%;padding:4px 8px;border:1px solid var(--dsw-border,rgba(237,237,237,.06));border-radius:8px;background:rgba(237,237,237,.07);color:var(--dsw-text-secondary,#a1a1a6);font:inherit;font-size:11.5px;cursor:pointer;text-align:left}
 .ap-act-head:hover{background:rgba(237,237,237,.06)}
 .ap-act-head.is-open{border-color:var(--ap-tint-line,rgba(237,237,237,.4))}
-.ap-act-chevron{flex:0 0 auto;width:10px;color:var(--ap-tint);font-size:10px;line-height:1}
+.ap-act-chevron{flex:0 0 auto;width:10px;color:var(--ap-tint);font-size:11px;line-height:1}
 .ap-act-summary{flex:0 0 auto;white-space:nowrap}
-.ap-act-live{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--dsw-text-muted,#85858b);font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:11px}
+.ap-act-live{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--dsw-text-muted,#8e8e93);font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:11px}
 .ap-act-body{display:flex;flex-direction:column;gap:8px;padding:6px 10px;border-left:1px solid var(--dsw-border,rgba(237,237,237,.08));margin-left:6px}
-.ap-act-label{font-size:10.5px;letter-spacing:.04em;color:var(--dsw-text-muted,#85858b);margin-bottom:2px}
+.ap-act-label{font-size:11px;letter-spacing:.04em;color:var(--dsw-text-muted,#8e8e93);margin-bottom:2px}
 .ap-act-think-text{font-size:11.5px;line-height:1.7;color:var(--dsw-text-secondary,#a1a1a6);white-space:pre-wrap;word-break:break-word;max-height:220px;overflow:auto}
 .ap-act-tools{display:flex;flex-direction:column;gap:2px}
 /* Reasoning: folded by default, readable in one click (its own row, not buried
    inside the tool fold, because "how did it think" is a different question). */
 .ap-think-block{margin:0 0 8px}
-.ap-think-head{display:flex;align-items:center;gap:6px;padding:2px 0;border:0;background:none;color:var(--dsw-text-muted,#85858b);font:inherit;font-size:11.5px;cursor:pointer;text-align:left}
+.ap-think-head{display:flex;align-items:center;gap:6px;padding:2px 0;border:0;background:none;color:var(--dsw-text-muted,#8e8e93);font:inherit;font-size:11.5px;cursor:pointer;text-align:left}
 .ap-think-head:hover,.ap-think-head.is-open{color:var(--dsw-text-secondary,#a1a1a6)}
-.ap-think-chevron{flex:0 0 auto;width:10px;font-size:10px;line-height:1;color:var(--ap-tint)}
+.ap-think-chevron{flex:0 0 auto;width:10px;font-size:11px;line-height:1;color:var(--ap-tint)}
 .ap-think-live{letter-spacing:2px;opacity:.7;animation:ap-pulse 1.4s ease-in-out infinite}
 .ap-think-body{margin:4px 0 2px;padding:8px 10px;border-left:2px solid var(--ap-tint-line,rgba(237,237,237,.4));border-radius:0 8px 8px 0;background:rgba(237,237,237,.035);color:var(--dsw-text-secondary,#a1a1a6);font-size:12px;line-height:1.72;white-space:pre-wrap;word-break:break-word;max-height:340px;overflow:auto}
 @keyframes ap-pulse{0%,100%{opacity:.28}50%{opacity:.85}}
@@ -3058,8 +3066,8 @@ function menuIcon(name) {
 .ap-approval.is-deny .ap-approval-mark,.ap-approval.is-timeout .ap-approval-mark{color:#e5484d}
 .ap-approval-title{font-size:12px;font-weight:600;color:var(--dsw-text-primary,#ededed)}
 .ap-approval-detail{flex:1 1 100%;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:11.5px;color:var(--dsw-text-secondary,#a1a1a6);word-break:break-all}
-.ap-approval-state{margin-left:auto;flex:0 0 auto;font-size:11px;color:var(--dsw-text-muted,#85858b)}
-.ap-approval-args{flex:1 1 100%;font-size:11px;color:var(--dsw-text-muted,#85858b)}
+.ap-approval-state{margin-left:auto;flex:0 0 auto;font-size:11px;color:var(--dsw-text-muted,#8e8e93)}
+.ap-approval-args{flex:1 1 100%;font-size:11px;color:var(--dsw-text-muted,#8e8e93)}
 .ap-approval-args summary{cursor:pointer;outline:none}
 .ap-approval-args pre{margin:4px 0 0;max-height:180px;overflow:auto;white-space:pre-wrap;word-break:break-all;font-size:11px;line-height:1.6}
 .ap-approval-actions{display:flex;gap:8px;margin-left:auto}
@@ -3081,9 +3089,9 @@ function menuIcon(name) {
 .ap-side-float{position:fixed;z-index:2147483000;width:14px;height:14px;border-radius:50%;border:1.8px solid transparent;border-top-color:#e0a83c;border-right-color:rgba(224,168,60,.45);animation:ap-spin .85s linear infinite;pointer-events:none;filter:drop-shadow(0 0 3px rgba(224,168,60,.55))}
 /* 塔台的「谁在飞」：不依赖侧栏那一行（那行归宿主，我们只借了个图标位），
    也不放在右下角（那里和输入框/状态栏挤在一起容易看不见）——
-   直接钉在窗口右上、内容区之外的空档里：点进任何面板、甚至回到主对话，都看得见谁在干活。 */
-.ap-hud{position:fixed;left:50%;transform:translateX(-50%);top:8px;z-index:2147482000;display:none;flex-direction:column;gap:6px;align-items:center;pointer-events:none}
-.ap-hud-chip{display:flex;align-items:center;gap:7px;padding:6px 11px 6px 9px;border-radius:8px;font-size:11.5px;line-height:1;color:var(--dsw-text-primary,#ededed);background:var(--dsw-bg-surface,#19191b);border:1px solid var(--dsw-border,rgba(237,237,237,.14));box-shadow:0 4px 12px rgba(0,0,0,.3)}
+   放在左下角侧栏底部的空白处：不压页头品牌字、不盖对话正文，点进任何面板都看得见谁在干活。 */
+.ap-hud{position:fixed;left:8px;bottom:48px;z-index:2147482000;display:none;flex-direction:column;gap:6px;align-items:flex-start;pointer-events:none;max-width:216px}
+.ap-hud-chip{display:flex;align-items:center;gap:6px;padding:5px 9px;border-radius:8px;font-size:11px;line-height:1;color:var(--dsw-text-primary,#ededed);background:var(--dsw-bg-surface,#19191b);border:1px solid var(--dsw-border,rgba(237,237,237,.14));box-shadow:0 4px 12px rgba(0,0,0,.3);max-width:100%;box-sizing:border-box;white-space:nowrap;overflow:hidden}
 .ap-hud-dot{width:8px;height:8px;border-radius:50%;border:1.6px solid rgba(224,168,60,.3);border-top-color:#e0a83c;animation:ap-spin .85s linear infinite}
 .ap-hud-chip b{font-weight:600;letter-spacing:.02em}
 .ap-hud-time{opacity:.62;font-variant-numeric:tabular-nums}
@@ -3091,21 +3099,21 @@ function menuIcon(name) {
 .ap-tool-row{display:flex;gap:8px;font-size:11px;line-height:1.7;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;min-width:0}
 /* Plan / to-do card: the agent's own checklist, in the panel's own skin. */
 .ap-todo{border:1px solid var(--dsw-border,rgba(237,237,237,.08));border-radius:10px;background:rgba(237,237,237,.03);padding:8px 10px;margin:0 0 8px;display:flex;flex-direction:column;gap:3px}
-.ap-todo-head{display:flex;align-items:center;justify-content:space-between;font-size:10.5px;letter-spacing:.06em;color:var(--dsw-text-muted,#85858b);font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;margin-bottom:2px}
+.ap-todo-head{display:flex;align-items:center;justify-content:space-between;font-size:11px;letter-spacing:.06em;color:var(--dsw-text-muted,#8e8e93);font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;margin-bottom:2px}
 .ap-todo-count{opacity:.8}
 .ap-todo-item{display:flex;gap:7px;font-size:12px;line-height:1.65;color:var(--dsw-text-secondary,#a1a1a6)}
-.ap-todo-mark{flex:0 0 12px;text-align:center;color:var(--dsw-text-muted,#85858b)}
+.ap-todo-mark{flex:0 0 12px;text-align:center;color:var(--dsw-text-muted,#8e8e93)}
 .ap-todo-item.is-doing{color:var(--dsw-text-primary,#ededed)}
 .ap-todo-item.is-doing .ap-todo-mark{color:#d9a441}
-.ap-todo-item.is-done{color:var(--dsw-text-muted,#85858b);text-decoration:line-through;text-decoration-color:rgba(237,237,237,.5)}
+.ap-todo-item.is-done{color:var(--dsw-text-muted,#8e8e93);text-decoration:line-through;text-decoration-color:rgba(237,237,237,.5)}
 .ap-todo-item.is-done .ap-todo-mark{color:#4cc38a}
-.ap-tool-glyph{flex:0 0 auto;width:16px;text-align:center;color:var(--dsw-text-muted,#85858b);opacity:.9}
+.ap-tool-glyph{flex:0 0 auto;width:16px;text-align:center;color:var(--dsw-text-muted,#8e8e93);opacity:.9}
 .ap-tool-name{flex:0 0 auto;color:var(--ap-tint)}
-.ap-tool-detail{flex:1 1 auto;min-width:0;color:var(--dsw-text-muted,#85858b);white-space:pre-wrap;word-break:break-all}
+.ap-tool-detail{flex:1 1 auto;min-width:0;color:var(--dsw-text-muted,#8e8e93);white-space:pre-wrap;word-break:break-all}
 .ap-act-body .ap-diffs{margin-top:0}
 .ap-err{margin-top:7px;font-size:11.5px;color:#e5484d}
-.ap-notice{margin-top:6px;font-size:11px;color:var(--dsw-text-muted,#85858b);font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
-.ap-foot{margin-top:7px;text-align:right;font-size:11px;color:var(--dsw-text-muted,#85858b)}
+.ap-notice{margin-top:6px;font-size:11px;color:var(--dsw-text-muted,#8e8e93);font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+.ap-foot{margin-top:7px;text-align:right;font-size:11px;color:var(--dsw-text-muted,#8e8e93)}
 .ap-md>:first-child{margin-top:0}
 .ap-md>:last-child{margin-bottom:0}
 .ap-md a{color:var(--ap-tint)}
@@ -3114,6 +3122,7 @@ function menuIcon(name) {
 .ap-katex-block{display:block;margin:6px 0;overflow-x:auto;overflow-y:hidden}
 .ap-katex .katex{font-size:1.02em}
 .ap-katex-block .katex-display{margin:0}
+@media (prefers-reduced-motion: reduce){.ap-work-spin,.ap-think-live,.ap-chip-dot.work,.ap-health-dot.is-work{animation:none!important}}
 /* ★ 2026-12-31 代码高亮（highlight.js）：暗色主题配色，随面板深色底 */
 .ap-code .hljs{background:transparent;color:#e6e6e6}
 .ap-code .hljs-comment,.ap-code .hljs-quote{color:#7a7f8a;font-style:italic}
@@ -3128,9 +3137,9 @@ function menuIcon(name) {
 .ap-code .hljs-emphasis{font-style:italic}
 .ap-code .hljs-strong{font-weight:700}
 .ap-code{position:relative;margin:0 0 8px}
-.ap-code-lang{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:10px;line-height:1.4;color:var(--dsw-text-muted,#85858b);padding:0 0 2px 2px;user-select:none}
+.ap-code-lang{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:11px;line-height:1.4;color:var(--dsw-text-muted,#8e8e93);padding:0 0 2px 2px;user-select:none}
 .ap-code pre{margin:0!important;padding-right:58px!important}
-.ap-code-copy{position:absolute;top:6px;right:6px;padding:2px 8px;border-radius:6px;border:1px solid var(--dsw-border,rgba(237,237,237,.12));background:var(--dsw-bg-surface,#19191b);color:var(--dsw-text-secondary,#a1a1a6);font:inherit;font-size:11px;line-height:1.5;cursor:pointer;opacity:.65;transition:opacity .12s,color .12s,border-color .12s;z-index:1}
+.ap-code-copy{position:absolute;top:6px;right:6px;padding:2px 8px;border-radius:6px;border:1px solid var(--dsw-border,rgba(237,237,237,.12));background:var(--dsw-bg-surface,#19191b);color:var(--dsw-text-secondary,#a1a1a6);font:inherit;font-size:11px;line-height:1.5;cursor:pointer;opacity:1;transition:color .12s,border-color .12s;z-index:1}
 .ap-code:hover .ap-code-copy,.ap-code-copy:focus-visible{opacity:1}
 .ap-code-copy:hover{color:var(--dsw-text-primary,#ededed)}
 .ap-code-copy.is-done{color:#4cc38a;border-color:rgba(76,195,138,.5);opacity:1}
@@ -3139,23 +3148,23 @@ function menuIcon(name) {
 .ap-diff-head{display:flex;align-items:center;gap:10px;padding:6px 10px;cursor:pointer;font-size:11.5px;border-bottom:1px solid var(--dsw-border,rgba(237,237,237,.06))}
 .ap-diff-head:hover{background:rgba(237,237,237,.1)}
 .ap-diff-path{flex:1 1 auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
-.ap-diff-stat{color:var(--dsw-text-muted,#85858b);white-space:nowrap}
+.ap-diff-stat{color:var(--dsw-text-muted,#8e8e93);white-space:nowrap}
 .ap-diff-toggle{color:var(--ap-tint);white-space:nowrap}
 .ap-diff-body{margin:0;padding:6px 0;overflow-x:auto;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:11.5px;line-height:1.6}
 .ap-diff-line{padding:0 10px;white-space:pre}
 .ap-diff-line.is-add{background:rgba(76,195,138,.14);color:#9ed9b9}
 .ap-diff-line.is-del{background:rgba(229,72,77,.14);color:#f0a3a6}
-.ap-diff-line.is-same{color:var(--dsw-text-muted,#85858b)}
+.ap-diff-line.is-same{color:var(--dsw-text-muted,#8e8e93)}
 .ap-compose{flex:0 0 auto;padding:10px 18px 14px;border-top:1px solid var(--dsw-border,rgba(237,237,237,.08));display:flex;flex-direction:column;gap:8px}
-.ap-controls{display:flex;align-items:center;flex-wrap:wrap;gap:6px 8px;font-size:11.5px;color:var(--dsw-text-muted,#85858b);min-width:0}
+.ap-controls{display:flex;align-items:center;flex-wrap:wrap;gap:6px 8px;font-size:11.5px;color:var(--dsw-text-muted,#8e8e93);min-width:0}
 .ap-label{white-space:nowrap;flex:0 0 auto}
 .ap-model{width:220px;max-width:min(48vw,320px);min-width:0;padding:4px 8px;border-radius:7px;border:1px solid var(--dsw-border,rgba(237,237,237,.12));background:var(--dsw-specific-input-major,rgba(237,237,237,.04));color:var(--dsw-text-primary,#ededed);font:inherit;font-size:11.5px;text-overflow:ellipsis;cursor:pointer}
 .ap-model-input{cursor:text;width:200px}
 /* v107：模型 + 思考深度二合一按钮 */
 .ap-mpick{display:inline-flex;align-items:center;gap:6px;width:auto;max-width:min(60vw,380px)}
 .ap-mpick-txt{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.ap-mpick-think{flex:0 0 auto;font-size:10.5px;opacity:.72;white-space:nowrap}
-.ap-mpick-caret{flex:0 0 auto;font-size:10px;opacity:.6}
+.ap-mpick-think{flex:0 0 auto;font-size:11px;opacity:.72;white-space:nowrap}
+.ap-mpick-caret{flex:0 0 auto;font-size:11px;opacity:.6}
 .ap-mpick.is-on{border-color:var(--ap-tint,#a1a1a6)}
 .ap-note{flex:1 1 120px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:right}
 .ap-perm{min-width:0;max-width:170px}
@@ -3172,7 +3181,7 @@ function menuIcon(name) {
 .ap-send svg{display:block;pointer-events:none}
 .ap-send-square{width:10px;height:10px;border-radius:2px;background:currentColor;display:block}
 .ap-send:hover:enabled{background:#e8b855}
-.ap-send:disabled{background:rgba(237,237,237,.05);border-color:var(--dsw-border,rgba(237,237,237,.1));color:var(--dsw-text-muted,#85858b);cursor:default}
+.ap-send:disabled{background:rgba(237,237,237,.05);border-color:var(--dsw-border,rgba(237,237,237,.1));color:var(--dsw-text-muted,#8e8e93);cursor:default}
 .ap-send.is-stop{background:#e5484d;color:#fff}
 .ap-send.is-stop:hover:enabled{background:#ef5a5f}
 /* One visual language for all five agents: they should read exactly like the
@@ -3188,8 +3197,8 @@ function menuIcon(name) {
 .ap-bubble.is-user{max-width:92%;border-radius:14px;padding:9px 13px}
 .ap-main{flex:1 1 auto;min-width:0;display:flex;min-height:0}
 .ap-rail{flex:0 0 286px;min-width:0;border-left:1px solid var(--dsw-border,rgba(237,237,237,.08));padding:14px;overflow:auto;display:flex;flex-direction:column;gap:12px;background:rgba(237,237,237,.03)}
-.ap-rail-lead{font-size:11.5px;line-height:1.65;color:var(--dsw-text-muted,#85858b);padding-bottom:10px;border-bottom:1px solid var(--dsw-border,rgba(237,237,237,.08))}
-.ap-rail-title{font-size:10.5px;letter-spacing:.08em;color:var(--dsw-text-muted,#85858b);font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+.ap-rail-lead{font-size:11.5px;line-height:1.65;color:var(--dsw-text-muted,#8e8e93);padding-bottom:10px;border-bottom:1px solid var(--dsw-border,rgba(237,237,237,.08))}
+.ap-rail-title{font-size:11px;letter-spacing:.08em;color:var(--dsw-text-muted,#8e8e93);font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
 .ap-threads{display:flex;flex-direction:column;gap:2px;margin:2px 0 4px}
 .ap-thread{display:flex;align-items:center;gap:8px;padding:4px 6px;border:none;border-radius:6px;background:none;color:var(--dsw-text-secondary,#a1a1a6);font:inherit;font-size:11.5px;text-align:left;cursor:pointer}
 .ap-thread:hover{background:rgba(237,237,237,.05);color:var(--dsw-text-primary,#ededed)}
@@ -3213,11 +3222,13 @@ function menuIcon(name) {
 /* 右侧「提问刻度」：一列横杠，每根代表一次提问；你正在读的那根高亮，点一根跳过去。
    ★ 右移出 24px：对话列自己有滚动条（约 12–16px），刻度压上去就抢滚动条了。 */
 .ap-mmap{position:absolute;right:24px;top:50%;transform:translateY(-50%);max-height:70%;display:flex;flex-direction:column;align-items:flex-end;gap:4px;z-index:5;overflow:hidden;padding:2px 0}
-.ap-mtick{flex:0 0 auto;width:9px;height:3px;border-radius:2px;border:none;padding:0;background:rgba(237,237,237,.42);cursor:pointer;transition:width .12s ease,background .12s ease}
+.ap-mtick{position:relative;flex:0 0 auto;width:9px;height:3px;border-radius:2px;border:none;padding:0;background:rgba(237,237,237,.58);cursor:pointer;transition:width .12s ease,background .12s ease}
+.ap-mtick::after{content:'';position:absolute;left:0;right:0;top:-9px;bottom:-9px}
+.ap-mtick:focus-visible{outline:2px solid var(--dsw-focus-ring-color,#e0a83c);outline-offset:4px}
 .ap-mtick:hover{width:13px;background:var(--dsw-text-secondary,#a1a1a6)}
 .ap-mtick.is-on{width:13px;background:#e0a83c;}
 .ap-rail-row{display:flex;gap:10px;justify-content:space-between;align-items:baseline;font-size:11.5px}
-.ap-rail-key{color:var(--dsw-text-muted,#85858b);flex:0 0 auto}
+.ap-rail-key{color:var(--dsw-text-muted,#8e8e93);flex:0 0 auto}
 .ap-rail-val{color:var(--dsw-text-secondary,#a1a1a6);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:right}
 .ap-rail-file{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:11px;color:var(--dsw-text-secondary,#a1a1a6);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:2px 0}
 /* Composer, matched to the host's own rules (read out of app.asar):
@@ -3225,7 +3236,7 @@ function menuIcon(name) {
    the input surface colour and shadow-lv2. */
 .ap-compose{width:calc(100% - 80px);max-width:calc(var(--ap-content,912px) - 80px);margin:8px auto 12px;padding:2px;border:1px solid var(--dsw-border,rgba(237,237,237,.1));border-radius:var(--dsw-radius-xl,14px);background:var(--dsw-specific-input-major,rgba(237,237,237,.035));box-shadow:var(--dsw-shadow-lv2,0 2px 10px rgba(0,0,0,.16));display:flex;flex-direction:column;gap:2px;box-sizing:border-box;overflow:hidden}
 .ap-toolbar{display:flex;align-items:center;flex-wrap:wrap;gap:6px;padding:2px 6px 4px}
-.ap-tool{width:26px;height:26px;display:inline-flex;align-items:center;justify-content:center;border:none;border-radius:8px;background:none;color:var(--dsw-text-muted,#85858b);font-size:15px;line-height:1;cursor:pointer}
+.ap-tool{width:26px;height:26px;display:inline-flex;align-items:center;justify-content:center;border:none;border-radius:8px;background:none;color:var(--dsw-text-muted,#8e8e93);font-size:15px;line-height:1;cursor:pointer}
 .ap-tool:hover:enabled,.ap-tool.is-on{background:rgba(237,237,237,.06);color:var(--dsw-text-primary,#ededed)}
 .ap-tool:disabled{opacity:.45;cursor:default}
 .ap-row2{display:flex;gap:8px;align-items:flex-end}
@@ -3236,16 +3247,16 @@ function menuIcon(name) {
    that is what "the terminal only fills half the pane" came from. The grips are
    absolutely positioned with a higher z-index, so dragging still works. */
 .ap-body-wrap.is-term > .ap-term{position:absolute;inset:0;height:auto}
-.ap-term-bar{flex:0 0 auto;display:flex;align-items:center;gap:6px;padding:2px 2px 6px;font-size:11px;color:var(--dsw-text-muted,#85858b);font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+.ap-term-bar{flex:0 0 auto;display:flex;align-items:center;gap:6px;padding:2px 2px 6px;font-size:11px;color:var(--dsw-text-muted,#8e8e93);font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
 .ap-term-dot{width:7px;height:7px;border-radius:50%;background:#4cc38a;flex:0 0 auto}
 .ap-term-host{flex:1 1 auto;min-height:0;background:#0e1015;border:1px solid var(--dsw-border,rgba(237,237,237,.1));border-radius:10px;padding:4px 2px 2px 6px;overflow:hidden}
 .ap-term-host .xterm{height:100%}
 .ap-spacer{flex:1 1 auto}
 /* 回看：同一块区域换成纯文本，可以自由滚动/复制 */
 .ap-term-log{flex:1 1 auto;min-height:0;overflow:auto;white-space:pre-wrap;word-break:break-word;background:#0e1015;border:1px solid var(--dsw-border,rgba(237,237,237,.1));border-radius:10px;padding:8px 10px;color:#ededed;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12px;line-height:1.55}
-.ap-queue-num{flex:0 0 auto;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:10.5px;color:var(--dsw-text-muted,#85858b)}
+.ap-queue-num{flex:0 0 auto;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:11px;color:var(--dsw-text-muted,#8e8e93)}
 .ap-queue-text{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.ap-queue-btn{flex:0 0 auto;width:20px;height:20px;display:inline-flex;align-items:center;justify-content:center;border:none;border-radius:6px;background:none;color:var(--dsw-text-muted,#85858b);font-size:13px;line-height:1;cursor:pointer}
+.ap-queue-btn{flex:0 0 auto;width:20px;height:20px;display:inline-flex;align-items:center;justify-content:center;border:none;border-radius:6px;background:none;color:var(--dsw-text-muted,#8e8e93);font-size:13px;line-height:1;cursor:pointer}
 .ap-queue-btn:hover{background:rgba(237,237,237,.07);color:var(--dsw-text-primary,#ededed)}
 .ap-attachments{display:flex;flex-wrap:wrap;gap:6px}
 .ap-att{position:relative;width:58px;height:58px;border-radius:8px;overflow:hidden;border:1px solid var(--dsw-border,rgba(237,237,237,.1))}
@@ -3253,14 +3264,14 @@ function menuIcon(name) {
 .ap-att-x{position:absolute;top:2px;right:2px;width:16px;height:16px;border-radius:50%;border:none;background:rgba(0,0,0,.62);color:#fff;font:inherit;font-size:11px;line-height:1;cursor:pointer;padding:0}
 .ap-att-img{max-width:180px;max-height:140px;border-radius:8px;display:block}
 .ap-attach{align-self:flex-end}
-.ap-status{display:flex;flex-wrap:wrap;gap:4px 12px;align-items:center;padding:5px 18px 7px;font-size:11px;color:var(--dsw-text-muted,#85858b);font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+.ap-status{display:flex;flex-wrap:wrap;gap:4px 12px;align-items:center;padding:5px 18px 7px;font-size:11px;color:var(--dsw-text-muted,#8e8e93);font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
 .ap-status-bit{white-space:nowrap}
 .ap-status-bit + .ap-status-bit::before{content:''}
 .ap-turn-actions{display:flex;gap:2px;padding:2px 0 0;opacity:.55;transition:opacity .15s}
 .ap-turn:hover .ap-turn-actions,.ap-turn-actions:hover,.ap-turn-actions:focus-within{opacity:1}
-.ap-link{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;padding:0;border:none;border-radius:4px;background:none;color:var(--dsw-text-muted, #85858b);cursor:pointer;transition:color .12s,background .12s}
+.ap-link{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;padding:0;border:none;border-radius:4px;background:none;color:var(--dsw-text-muted, #8e8e93);cursor:pointer;transition:color .12s,background .12s}
 .ap-link:hover{background:rgba(237,237,237,.06);color:var(--dsw-text-secondary, #475569)}
-.ap-link:focus-visible{outline:1px solid var(--dsw-text-muted, #85858b);outline-offset:1px}
+.ap-link:focus-visible{outline:1px solid var(--dsw-text-muted, #8e8e93);outline-offset:1px}
 `;
 
     const timeAgo = (ms) => {
@@ -4398,7 +4409,7 @@ function menuIcon(name) {
       const tone = state === 'connected' ? '#4cc38a'
         : (state === 'error' || state === 'incomplete') ? '#e5484d'
           : (state === 'connecting' || state === 'reconnecting') ? '#d9a441'
-            : 'var(--dsw-text-muted,#85858b)';
+            : 'var(--dsw-text-muted,#8e8e93)';
       const muted = 'var(--dsw-text-muted,#a1a1a6)';
       const secondary = 'var(--dsw-text-secondary,#a1a1a6)';
       const field = { display: 'flex', flexDirection: 'column', gap: 4, marginTop: 10 };
@@ -4446,7 +4457,7 @@ function menuIcon(name) {
         h('div', { style: { width: 40, height: 40, borderRadius: 8, background: 'var(--dsw-alias-card-tile-fill,#232325)', border: '1px solid var(--dsw-border,rgba(237,237,237,.08))', display: 'flex', alignItems: 'center', justifyContent: 'center', flex: '0 0 auto' } },
           h('img', { src: `/dsh-ai-panel/icon?cli=${cli}`, alt: '', width: 24, height: 24, style: { borderRadius: 4 } })),
         h('div', { style: { flex: 1, minWidth: 0 } },
-          h('div', { style: { fontSize: 11, fontWeight: 400, letterSpacing: 0, color: 'var(--dsw-text-muted,#85858b)' } }, '飞书接入'),
+          h('div', { style: { fontSize: 11, fontWeight: 400, letterSpacing: 0, color: 'var(--dsw-text-muted,#8e8e93)' } }, '飞书接入'),
           h('div', { style: { fontSize: 16, fontWeight: 500, marginTop: 2, lineHeight: 1.3, letterSpacing: 0 } }, `${label(cli)} 连接飞书`),
           h('div', { style: { marginTop: 6, display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 11.5, fontWeight: 400, color: 'var(--dsw-text-secondary,#a1a1a6)' } },
             h('span', { style: { width: 6, height: 6, borderRadius: '50%', background: tone, display: 'inline-block' } }), stateText)),
@@ -5942,20 +5953,24 @@ function menuIcon(name) {
         h('div', { className: 'ap-actions' },
           FEISHU_UI_SEATS.has(cli) ? h('button', {
             className: `ap-chip${showFeishu ? ' is-on' : ''}`,
+            'aria-pressed': showFeishu,
             onClick: () => setShowFeishu((value) => !value),
             title: '飞书接入：通过飞书远程和这个席位对话，与电脑端共用同一会话',
           }, '飞书') : null,
           h('button', {
             className: `ap-chip${showHome ? ' is-on' : ''}`,
+            'aria-pressed': showHome,
             onClick: () => setShowHome((value) => !value),
             title: '总览：各家各擅长什么、现在能不能用',
           }, '总览'),
           h('button', {
             className: `ap-chip${showHistory ? ' is-on' : ''}`,
+            'aria-pressed': showHistory,
             onClick: openHistory,
           }, showHistory ? '收起' : `历史 ${threads.length}`),
           h('button', {
             className: `ap-chip${showArts ? ' is-on' : ''}`,
+            'aria-pressed': showArts,
             onClick: () => setShowArts((value) => !value),
             title: '产物：这次对话交回来的文件 + 工作目录里最近改过的文件',
           }, showArts ? '收起' : '产物'),
@@ -5964,16 +5979,19 @@ function menuIcon(name) {
             : null,
           h('button', {
             className: `ap-chip${showHealth ? ' is-on' : ''}`,
+            'aria-pressed': showHealth,
             onClick: toggleHealth,
             title: '体检：各席位 CLI 是否可用、谁在干活、上次失败原因',
           }, h('span', { className: `ap-chip-dot${healthBadge}` }), '体检'),
           h('button', {
             className: `ap-chip${showTerm ? ' is-on' : ''}`,
+            'aria-pressed': showTerm,
             onClick: () => setShowTerm((value) => !value),
             title: '原生终端：直接跑它自己的交互界面（功能与命令行完全一致）',
           }, showTerm ? '返回对话' : '终端'),
           h('button', {
             className: `ap-chip${showRail ? ' is-on' : ''}`,
+            'aria-pressed': showRail,
             onClick: toggleRail,
             title: '会话详情：会话列表、会话 id、本轮成本、改动文件',
           }, showRail ? '收起详情' : '会话详情'),
@@ -6013,14 +6031,22 @@ function menuIcon(name) {
       }, threadTitle(thread)),
       (thread.origin === 'feishu' || String(thread.key).startsWith('im:')) ? h('span', {
         title: '这条会话与飞书绑定：飞书发来的消息和回复会同步显示在这里',
-        style: { flex: '0 0 auto', fontSize: '10px', padding: '1px 6px', borderRadius: 999, background: 'rgba(224,168,60,.16)', color: '#e0a83c', border: '1px solid rgba(224,168,60,.35)' },
+        style: { flex: '0 0 auto', fontSize: '11px', padding: '1px 6px', borderRadius: 999, background: 'rgba(224,168,60,.16)', color: '#e0a83c', border: '1px solid rgba(224,168,60,.35)' },
       }, '飞书') : null,
       h('span', { style: { color: FAINT, fontSize: '11px', whiteSpace: 'nowrap' } },
         `${thread.messages.length} 条 · ${timeAgo(thread.updatedAt)}`),
-      h('span', {
+      h('button', {
+        type: 'button',
         title: '删除这个会话',
-        onClick: (event) => { event.stopPropagation(); store.removeThread(thread.key); },
-        style: { color: FAINT, cursor: 'pointer', fontSize: '13px', padding: '0 4px', lineHeight: '14px' },
+        'aria-label': `删除会话：${threadTitle(thread)}`,
+        onClick: (event) => {
+          event.stopPropagation();
+          const title = threadTitle(thread);
+          if (typeof window !== 'undefined' && typeof window.confirm === 'function'
+            && !window.confirm(`删除会话「${title}」？删除后不能恢复。`)) return;
+          store.removeThread(thread.key);
+        },
+        style: { color: FAINT, background: 'none', border: 0, cursor: 'pointer', fontSize: '13px', minWidth: '24px', height: '24px', padding: '0 4px', lineHeight: '14px', borderRadius: '4px' },
       }, '×'))),
       historyQuery.trim() && !threads.some((thread) => {
         const needle = historyQuery.trim().toLowerCase();
@@ -6175,7 +6201,7 @@ function menuIcon(name) {
               h('button', {
                 type: 'button',
                 className: 'ap-link',
-                style: { width: 'auto', height: 'auto', padding: '1px 7px', fontSize: 10.5, border: '1px solid var(--dsw-border,rgba(237,237,237,.12))', borderRadius: 6, whiteSpace: 'nowrap' },
+                style: { width: 'auto', height: 'auto', padding: '1px 7px', fontSize: 11, border: '1px solid var(--dsw-border,rgba(237,237,237,.12))', borderRadius: 6, whiteSpace: 'nowrap' },
                 title: `让当前席位 ${label(cli)} 按内置技能手册帮「${agent.label}」装 CLI 并对接`,
                 onClick: () => { void aiSetupSeat(agent.cli); },
               }, 'AI 帮装')))
@@ -6272,8 +6298,8 @@ function menuIcon(name) {
         h('div', { className: 'ap-col' },
         (String(activeKey || '').startsWith('im:') || message.origin === 'feishu') ? h('div', {
           style: {
-            fontSize: '10.5px', marginBottom: 2, lineHeight: 1.4,
-            color: message.origin === 'feishu' ? '#e0a83c' : 'var(--dsw-text-muted,#85858b)',
+            fontSize: '11px', marginBottom: 2, lineHeight: 1.4,
+            color: message.origin === 'feishu' ? '#e0a83c' : 'var(--dsw-text-muted,#8e8e93)',
           },
           title: message.origin === 'feishu' ? '这一条来自飞书（回复也发回了飞书，并在电脑端留档）' : '这一条是在电脑端直接发送或由电脑端回合产生的，不会发到飞书',
         }, message.origin === 'feishu' ? '飞书' : '电脑端') : null,
@@ -6718,7 +6744,7 @@ function menuIcon(name) {
      *   `/term-geom`（stage=side-probe），下次出问题不必再靠猜。
      */
     /**
-     * 塔台的「谁在飞」浮标：右下角一条胶囊，列出此刻还在跑的 agent 与已跑时长。
+     * 塔台的「谁在飞」浮标：左下角一条胶囊，列出此刻还在跑的 agent 与已跑时长。
      * ★ 为什么另起一个：侧栏那一行是**宿主的**，我们只借了个图标格，而宿主在
      *   「该行被选中」时的渲染方式我们控制不了（v61/v62 两次都被它吃掉）。
      *   这个浮标画在 document.body 上，与宿主布局无关，点进任何面板都看得见。
@@ -6964,7 +6990,7 @@ function menuIcon(name) {
 /* 模型枢纽 · unslop 方向：夜间值班控制台。
    石墨中性灰（#141415 / #19191b / #232325），三档文本，一个琥珀强调色；
    不用渐变、发光、光斑、彩色阴影。全页唯一「丰富处」= 席位 → 网关拓扑（hb-map）。 */
-.ap-hub{--hb-ink:var(--dsw-text-primary,#ededed);--hb-sec:var(--dsw-text-secondary,#a1a1a6);--hb-mut:var(--dsw-text-muted,#85858b);--hb-line:var(--dsw-border,rgba(237,237,237,.08));--hb-line-2:rgba(237,237,237,.14);--hb-accent:#e0a83c;--hb-good:#4cc38a;--hb-warn:#d9a441;--hb-bad:#e5484d;position:relative;height:100%;max-height:100vh;min-height:0;box-sizing:border-box;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;padding:0 28px 64px;color:var(--hb-ink);font-size:13px;line-height:1.55;background:var(--dsw-bg,#141415);scrollbar-width:thin;scrollbar-color:rgba(237,237,237,.18) transparent}
+.ap-hub{--hb-ink:var(--dsw-text-primary,#ededed);--hb-sec:var(--dsw-text-secondary,#a1a1a6);--hb-mut:var(--dsw-text-muted,#8e8e93);--hb-line:var(--dsw-border,rgba(237,237,237,.08));--hb-line-2:rgba(237,237,237,.14);--hb-accent:#e0a83c;--hb-good:#4cc38a;--hb-warn:#d9a441;--hb-bad:#f07075;position:relative;height:100%;max-height:100vh;min-height:0;box-sizing:border-box;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;padding:0 28px 64px;color:var(--hb-ink);font-size:13px;line-height:1.55;background:var(--dsw-bg,#141415);scrollbar-width:thin;scrollbar-color:rgba(237,237,237,.18) transparent}
 .ap-hub *{box-sizing:border-box}
 .hb-wrap{max-width:1240px;margin:0 auto;padding-top:24px}
 .ap-hub h1,.ap-hub h2,.ap-hub h3{margin:0;letter-spacing:0}
@@ -7034,7 +7060,7 @@ function menuIcon(name) {
 .hb-tab{display:inline-flex;align-items:center;gap:6px;padding:8px 12px;border:0;border-bottom:2px solid transparent;border-radius:0;background:transparent;color:var(--hb-mut);cursor:pointer;font:inherit;font-size:12.5px;font-weight:400;white-space:nowrap;transition:color .12s,border-color .12s}
 .hb-tab:hover{color:var(--hb-ink)}
 .hb-tab.is-on{color:var(--hb-ink);border-bottom-color:var(--hb-accent);font-weight:500}
-.hb-tab-n{display:inline-block;padding:0 4px;border-radius:4px;font-size:10.5px;line-height:1.5;font-weight:400;font-family:var(--dsw-font-mono,ui-monospace,monospace);background:rgba(237,237,237,.07);color:var(--hb-mut);font-variant-numeric:tabular-nums}
+.hb-tab-n{display:inline-block;padding:0 4px;border-radius:4px;font-size:11px;line-height:1.5;font-weight:400;font-family:var(--dsw-font-mono,ui-monospace,monospace);background:rgba(237,237,237,.07);color:var(--hb-mut);font-variant-numeric:tabular-nums}
 .hb-tab.is-on .hb-tab-n{color:var(--hb-accent)}
 .ap-hub .card,.hb-panel{position:relative;border:1px solid var(--hb-line);border-radius:12px;padding:16px 20px;margin-bottom:12px;background:var(--hb-surface,#19191b)}
 .hb-panel-head{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:12px}
@@ -7067,7 +7093,7 @@ function menuIcon(name) {
 .hb-usage-big{font-size:26px;line-height:1.1;font-weight:500;letter-spacing:0;color:var(--hb-ink);font-variant-numeric:tabular-nums}
 .hb-usage-unit{margin-left:4px;font-size:11px;color:var(--hb-mut)}
 .hb-usage-tokens{text-align:right;font-size:12.5px;line-height:1.25;font-weight:400;color:var(--hb-sec);font-variant-numeric:tabular-nums}
-.hb-usage-tokens small{display:block;font-size:10.5px;color:var(--hb-mut);font-weight:400;letter-spacing:0;text-transform:none}
+.hb-usage-tokens small{display:block;font-size:11px;color:var(--hb-mut);font-weight:400;letter-spacing:0;text-transform:none}
 .hb-usage-bar{position:relative;height:4px;margin-top:12px;border-radius:2px;background:rgba(237,237,237,.08);overflow:hidden}
 .hb-usage-bar>span{display:block;height:100%;min-width:0;border-radius:2px;background:var(--hb-accent)}
 .hb-usage-foot{position:relative;display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;margin-top:12px;font-size:11px;color:var(--hb-mut);line-height:1.6}
@@ -7075,7 +7101,7 @@ function menuIcon(name) {
 .hb-usage-foot .is-good{color:var(--hb-good)}
 .hb-usage-foot .is-warn{color:var(--hb-warn)}
 .hb-usage-foot .is-bad{color:var(--hb-bad)}
-.hb-usage-meta{position:relative;display:flex;align-items:center;gap:4px 12px;flex-wrap:wrap;margin-top:8px;padding-top:8px;border-top:1px solid var(--hb-line);font-size:10.5px;color:var(--hb-mut);font-variant-numeric:tabular-nums}
+.hb-usage-meta{position:relative;display:flex;align-items:center;gap:4px 12px;flex-wrap:wrap;margin-top:8px;padding-top:8px;border-top:1px solid var(--hb-line);font-size:11px;color:var(--hb-mut);font-variant-numeric:tabular-nums}
 .hb-usage-meta span{display:inline-flex;align-items:center;gap:4px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .hb-direct{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:12px;padding:12px 16px;border-radius:12px;border:1px dashed var(--hb-line-2);background:transparent;font-size:12px;color:var(--hb-sec)}
 .hb-direct b{color:var(--hb-ink);font-weight:500}
