@@ -35,6 +35,33 @@
     };
   })();
 
+  // 手机浏览器识别：给 <html> 加 is-mobile / is-touch 类，CSS 和 client.js 都能用。
+  (function detectMobile() {
+    try {
+      var ua = String(navigator.userAgent || '');
+      var mobile = /Android|iPhone|iPad|iPod|Mobile|HarmonyOS/i.test(ua) || (navigator.maxTouchPoints > 1 && /Macintosh/.test(ua));
+      var root = document.documentElement;
+      if (mobile) root.classList.add('is-mobile');
+      if (window.matchMedia && window.matchMedia('(pointer:coarse)').matches) root.classList.add('is-touch');
+    } catch (e) { /* ignore */ }
+  })();
+
+  // 手机地址栏/软键盘会改变可视视口（visualViewport），100dvh 不一定跟得上：
+  // 把真实可视高度写进 CSS 变量 --pt-app-height，壳与面板高度都用它，避免键盘顶起
+  // 后底部留出半屏黑块。
+  (function installViewportFix() {
+    var vv = window.visualViewport;
+    function apply() {
+      var h = vv ? vv.height : window.innerHeight;
+      if (!h || h < 200) return;
+      document.documentElement.style.setProperty('--pt-app-height', Math.round(h) + 'px');
+    }
+    apply();
+    if (vv) { vv.addEventListener('resize', apply); vv.addEventListener('scroll', apply); }
+    window.addEventListener('resize', apply);
+    window.addEventListener('orientationchange', function () { setTimeout(apply, 250); });
+  })();
+
   function boot() {
     try { bootInner() } catch (e) {
       document.title = 'ERR: ' + (e && e.message);

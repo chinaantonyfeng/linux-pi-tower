@@ -3021,7 +3021,7 @@ export function apply(ctx, rawConfig = {}) {
           : cli === 'mcode'
             ? mcodeArgs
             : cli === 'claude'
-          ? ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', ...modelArgs, ...thinkingArgs, ...permissionArgs, ...(sessionId ? ['--resume', sessionId] : [])]
+          ? ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--include-partial-messages', ...modelArgs, ...thinkingArgs, ...permissionArgs, ...(sessionId ? ['--resume', sessionId] : [])]
           : codexSession
             ? ['exec', 'resume', '--skip-git-repo-check', '--json', ...modelArgs, ...thinkingArgs, ...permissionArgs, ...imageArgs, '--trust', codexSession, '-']
             // `--trust` is needed: without it codex refuses the project's own
@@ -3251,6 +3251,14 @@ export function apply(ctx, rawConfig = {}) {
       // ★ 2026-12-31：本轮实际用的模型（CLI 在 assistant 事件里自报的 model 字段）。
       //   状态栏以前只显示 CLI 配置文件里的模型，选了别的模型后就对不上。
       let claudeModel = ''
+      // ★ 2027-01-01 状态栏实时化：claude 走 --include-partial-messages 后，每个模型调用
+      //   都会发出 stream_event / message_delta（带本次调用的 usage 增量）；累加它就能
+      //   在回合进行中实时更新「轮 · 步 · tok/s · token · 缓存%」，不用等 result。
+      //   轮数：claude 的 message_start 每发起一次模型调用算一轮；步数：tool 调用次数。
+      let claudeTurns = 0
+      let claudeLive = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }
+      let claudeToolCount = 0
+      let claudeLiveAt = 0
       let stderrTail = ''
 
       // Long tasks go quiet for minutes (a build, a slow tool), and the CLI is
@@ -3428,6 +3436,42 @@ export function apply(ctx, rawConfig = {}) {
             send({ kind: 'notice', text: '上下文已压缩（CLI 自己的上下文被裁剪，气泡里的历史仍完整）' })
           }
           if (event.type === 'result') endInput()
+          if (event.type === 'stream_event') {
+            const sub = event.event && typeof event.event === 'object' ? event.event : {};
+            if (sub.type === 'message_start' && sub.message) {
+              // 每发起一次模型调用算一轮（num_turns 同口径）；只取模型名。
+              // 注意不要用 message_start 的 usage 累加：它报的是上下文侧估算，
+              // message_delta 才是本次调用的最终用量（与 result.usage 对得上）。
+              claudeTurns += 1;
+              if (typeof sub.message.model === 'string' && sub.message.model && sub.message.model !== '<synthetic>') claudeModel = sub.message.model;
+            } else if (sub.type === 'message_delta' && sub.usage) {
+              const du = sub.usage || {};
+              claudeLive = {
+                ...claudeLive,
+                input: (claudeLive.input || 0) + (Number(du.input_tokens) || 0),
+                cacheRead: (claudeLive.cacheRead || 0) + (Number(du.cache_read_input_tokens) || 0),
+                cacheWrite: (claudeLive.cacheWrite || 0) + (Number(du.cache_creation_input_tokens) || 0),
+                output: (claudeLive.output || 0) + (Number(du.output_tokens) || 0),
+              };
+            } else if (sub.type !== 'message_start') {
+              return;
+            }
+            // 每秒最多推一次实时 usage（避免刷屏），并带上本轮轮数/步数/时长
+            const elapsedNow = Date.now() - startedStat;
+            const liveTotal = (claudeLive.input || 0) + (claudeLive.cacheRead || 0) + (claudeLive.cacheWrite || 0) + (claudeLive.output || 0);
+            if ((sub.type === 'message_start' || liveTotal > 0) && (!claudeLiveAt || Date.now() - claudeLiveAt >= 800)) {
+              claudeLiveAt = Date.now();
+              send({
+                kind: 'usage',
+                live: true,
+                usage: { ...claudeLive, durationMs: elapsedNow },
+                turns: claudeTurns,
+                steps: claudeToolCount,
+                model: claudeModel || null,
+              });
+            }
+            return;
+          }
           if (event.type === 'assistant') {
             const blocks = event.message?.content ?? []
             // ★ 2026-12-20 统帅反馈「WebUI 把占位话当回答发出来」：Claude Code 在
@@ -3482,6 +3526,7 @@ export function apply(ctx, rawConfig = {}) {
                 // and the "which file / which command" line each tool shows.
                 let args = ''
                 try { args = JSON.stringify(input) } catch { args = '' }
+                claudeToolCount += 1;
                 send({
                   kind: 'tool',
                   name: block.name ?? 'tool',
@@ -3550,7 +3595,8 @@ export function apply(ctx, rawConfig = {}) {
               cost: roundCost,
               sessionCost: event.total_cost_usd ?? null,
               cumulative: since.length ? false : true,
-              turns: event.num_turns ?? null,
+              turns: event.num_turns ?? (claudeTurns || null),
+              steps: claudeToolCount || null,
               model: roundModel || null,
               usage: roundUsage
                 ? { ...roundUsage, durationMs: event.duration_ms ?? null }
@@ -4981,7 +5027,8 @@ const TERM_GEOM = { value: null, recent: [] }
           // 转录可能有几百 MB：异步分块扫，只保留对话行（跳过 api-request-blob），不阻塞事件循环
           const messages = await claudeTranscriptMessages(file, limit)
           res.statusCode = 200
-          res.end(JSON.stringify({ ok: true, id, messages }))
+          // ★ 2027-01-01：会话原文几百 KB，手机走 4G 需要 gzip + ETag（sendJson 已支持）。
+          sendJson(req, res, { ok: true, id, messages }, { cache: true })
           return
         }
         if (cli === 'codex') {
@@ -5004,7 +5051,7 @@ const TERM_GEOM = { value: null, recent: [] }
           const raw = await readFileTail(file, 64 << 20)
           const messages = parseCodexTranscript(raw, limit)
           res.statusCode = 200
-          res.end(JSON.stringify({ ok: true, cli: 'codex', id: sid, messages }))
+          sendJson(req, res, { ok: true, cli: 'codex', id: sid, messages }, { cache: true })
           return
         }
         return fail(400, 'unsupported cli for session transcript')

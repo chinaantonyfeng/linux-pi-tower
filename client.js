@@ -166,6 +166,15 @@ window.__ModuleLoader__.load({
           : cli === 'mcode' ? 'MiniMax Code'
             : 'Codex');
 
+    /** 手机/触屏界面：提示文案和桌面不同（手机键盘没有 Shift+Enter，发送用「发送」键）。 */
+    const isMobileUi = () => {
+      try {
+        const root = document.documentElement;
+        if (root.classList.contains('is-mobile') || root.classList.contains('is-touch')) return true;
+        return Boolean(window.matchMedia && window.matchMedia('(pointer:coarse)').matches);
+      } catch { return false; }
+    };
+
     /* ── 入门向导（D7）：让第一次打开的人不用先学概念就能用起来 ──────────────
        全部是「点一下就有东西」的东西：一句话说明它擅长什么、三个点一下就填进
        输入框的示例、不会写提示词时的起手式、以及把英文报错翻成人话。 */
@@ -2403,11 +2412,18 @@ function menuIcon(name) {
             const sharedThreads = state.threads.filter((thread) => isSharedThread(thread));
             nextThreads = sharedThreads.length ? [...sharedThreads, ...remoteThreads] : remoteThreads;
           } else {
+            // ★ 2027-01-01 手机端「顿」的根因：以前每次轮询合并都产生全新数组/对象，
+            //   nextThreads !== state.threads 永远成立 ⇒ commit() 每 5 秒重写一次
+            //   localStorage（claude 是 725KB）并触发全部监听者重渲染整棵面板。
+            //   现在只有内容真的变了才替换线程对象；全都没变就保持 state 原引用，
+            //   后面的 changed 判定会为 false，什么都不做。
+            let threadsChanged = false;
             const merged = [...state.threads];
             for (const incoming of remoteThreads) {
               const index = merged.findIndex((thread) => thread.key === incoming.key);
               if (index < 0) {
                 merged.push(incoming);
+                threadsChanged = true;
                 continue;
               }
               const local = merged[index];
@@ -2424,16 +2440,28 @@ function menuIcon(name) {
                 if (!localById.has(message.id)) messages.push(message);
               }
               messages.sort((a, b) => (Number(a.ts || a.startedAt) || 0) - (Number(b.ts || b.startedAt) || 0));
-              merged[index] = {
+              const next = {
                 ...local,
                 sessionId: local.sessionId || incoming.sessionId || null,
                 title: local.title || incoming.title || '',
                 updatedAt: Math.max(local.updatedAt || 0, incoming.updatedAt || 0),
                 messages: messages.slice(-MAX_MESSAGES),
               };
+              const same = next.sessionId === (local.sessionId ?? null)
+                && next.title === (local.title || '')
+                && next.updatedAt === (local.updatedAt || 0)
+                && next.messages.length === (local.messages || []).length
+                && canonicalMessages(next.messages) === canonicalMessages(local.messages)
+                && JSON.stringify(next.images || []) === JSON.stringify(local.images || []);
+              if (!same) {
+                merged[index] = next;
+                threadsChanged = true;
+              }
             }
-            merged.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
-            nextThreads = merged.slice(0, MAX_THREADS);
+            if (threadsChanged) {
+              merged.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+              nextThreads = merged.slice(0, MAX_THREADS);
+            }
           }
         }
         const hasThread = (key) => typeof key === 'string' && nextThreads.some((thread) => thread.key === key);
@@ -2724,10 +2752,26 @@ function menuIcon(name) {
       finally { desktopPollBusy = false; }
     };
     if (typeof window !== 'undefined' && typeof document !== 'undefined' && typeof fetch === 'function') {
+      // ★ 2027-01-01 手机端优化：手机上（触屏/窄屏）每 5~6 秒拉一次全量镜像，3G/4G + 手机
+      //   JS 解析 323KB gzip 的 JSON 会明显发顿。手机上放宽到 12/15 秒；切回前台时
+      //   （visibilitychange）立刻补拉一次，肉眼上并不觉得慢。
+      const mobilePoll = (() => {
+        try {
+          const root = document.documentElement;
+          if (root.classList.contains('is-mobile') || root.classList.contains('is-touch')) return true;
+          const coarse = Boolean(window.matchMedia && window.matchMedia('(pointer:coarse)').matches);
+          return coarse && window.innerWidth <= 760;
+        } catch { return false; }
+      })();
+      const sharedEvery = mobilePoll ? 12000 : 6000;
+      const desktopEvery = mobilePoll ? 15000 : 5000;
       setTimeout(() => { void pollSharedThreads(); }, 600);
-      setInterval(() => { void pollSharedThreads(); }, 6000);
+      setInterval(() => { void pollSharedThreads(); }, sharedEvery);
       setTimeout(() => { void pollDesktopThreads(); }, 2500);
-      setInterval(() => { void pollDesktopThreads(); }, 5000);
+      setInterval(() => { void pollDesktopThreads(); }, desktopEvery);
+      document.addEventListener('visibilitychange', () => {
+        if (!document.hidden) { void pollSharedThreads(); void pollDesktopThreads(); }
+      });
     }
 
     /**
@@ -2799,6 +2843,10 @@ function menuIcon(name) {
 .ap-hud-dot{width:8px;height:8px;border-radius:50%;border:1.6px solid rgba(224,168,60,.3);border-top-color:#e0a83c;animation:ap-spin .85s linear infinite}
 .ap-hud-chip b{font-weight:600;letter-spacing:.02em}
 .ap-hud-time{opacity:.62;font-variant-numeric:tabular-nums}
+/* 手机（≤760px）：左下角「谁在飞」浮标会正好压在消息输入框/工具栏上（fixed bottom:48px
+   与 composer 重叠）⇒ 手机上不画它。运行状态改由两处已有信息承担：
+   ① 面板顶栏「运行中 · X 分 Y 秒」；② 顶部席位条上各席位图标的忙碌转圈（.ap-side-ring）。 */
+@media (max-width:760px){.ap-hud{display:none!important}.ap-side-float{display:none!important}}
 @keyframes ap-spin{to{transform:rotate(360deg)}}
 @keyframes ap-pulse{0%,100%{opacity:.28}50%{opacity:.85}}
 @media (prefers-reduced-motion: reduce){
@@ -3004,7 +3052,9 @@ function menuIcon(name) {
 .ap-chip.is-on{background:rgba(224,168,60,.12);border-color:rgba(224,168,60,.4);color:#e0a83c}
 .ap-drawer{flex:0 0 auto;max-height:44%;overflow:auto;padding:6px 0 10px;border-bottom:1px solid var(--dsw-border,rgba(237,237,237,.08));background:rgba(237,237,237,.03)}
 .ap-body-wrap{flex:1 1 0;min-height:0;position:relative;display:flex;overflow:hidden}
-.ap-body{flex:1 1 0;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:22px 0;display:flex;flex-direction:column;gap:16px;overflow-anchor:none}
+/* overflow-y:auto 时 overflow-x 的 visible 会被算成 auto ⇒ 任何一点点超宽（长工具名摘要、
+   长行内 code）都在消息区冒横向滚动条；这里明确锁掉横向滚动，超宽内容自己内部滚动。 */
+.ap-body{flex:1 1 0;min-height:0;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;padding:22px 0;display:flex;flex-direction:column;gap:16px;overflow-anchor:none}
 /* One readable column, like the host's chat. Every row of the transcript AND the
    composer below it use this exact same box (same width formula, same 16px
    side gutters, both centred in the same left column), so the message column and
@@ -3058,11 +3108,13 @@ function menuIcon(name) {
 .ap-bubble.is-user{max-width:92%;background:var(--ap-tint-soft);border:1px solid var(--ap-tint-line);white-space:pre-wrap}
 .ap-bubble.is-assistant{max-width:93%;background:var(--dsw-bg-surface,rgba(237,237,237,.035));border:1px solid var(--dsw-border,rgba(237,237,237,.08))}
 .ap-act{display:flex;flex-direction:column;gap:6px;margin:0 0 10px}
-.ap-act-head{display:flex;align-items:center;gap:6px;width:100%;padding:4px 8px;border:1px solid var(--dsw-border,rgba(237,237,237,.06));border-radius:8px;background:rgba(237,237,237,.07);color:var(--dsw-text-secondary,#a1a1a6);font:inherit;font-size:11.5px;cursor:pointer;text-align:left}
+.ap-act-head{display:flex;align-items:center;gap:6px;width:100%;min-width:0;padding:4px 8px;border:1px solid var(--dsw-border,rgba(237,237,237,.06));border-radius:8px;background:rgba(237,237,237,.07);color:var(--dsw-text-secondary,#a1a1a6);font:inherit;font-size:11.5px;cursor:pointer;text-align:left}
 .ap-act-head:hover{background:rgba(237,237,237,.06)}
 .ap-act-head.is-open{border-color:var(--ap-tint-line,rgba(237,237,237,.4))}
 .ap-act-chevron{flex:0 0 auto;width:10px;color:var(--ap-tint);font-size:11px;line-height:1}
-.ap-act-summary{flex:0 0 auto;white-space:nowrap}
+/* 工具名摘要可能很长（mcp__zhinao__agent_browser_open · Bash ×29 …）：可收缩 + 省略号，
+   不再把 .ap-body 撑出横向滚动条；手机上一行放不下也不会溢出屏幕。 */
+.ap-act-summary{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ap-act-live{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--dsw-text-muted,#8e8e93);font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:11px}
 .ap-act-body{display:flex;flex-direction:column;gap:8px;padding:6px 10px;border-left:1px solid var(--dsw-border,rgba(237,237,237,.08));margin-left:6px}
 .ap-act-label{font-size:11px;letter-spacing:.04em;color:var(--dsw-text-muted,#8e8e93);margin-bottom:2px}
@@ -3321,7 +3373,9 @@ function menuIcon(name) {
 /* ── 手机适配（2027-01-01）────────────────────────────────── */
 .ap-rail-close{display:none;align-self:flex-end;border:1px solid var(--dsw-border,rgba(237,237,237,.14));border-radius:7px;background:none;color:var(--dsw-text-secondary,#a1a1a6);font:inherit;font-size:12px;padding:5px 10px;cursor:pointer}
 @media (max-width:760px){
-  .ap-panel{height:100%;max-height:100dvh}
+  .ap-panel{height:100%;max-height:100dvh;min-height:0}
+  .ap-left{min-height:0}
+  .ap-body-wrap{flex:1 1 0;min-height:0}
   .ap-rail-close{display:inline-flex}
   .ap-head{padding:calc(8px + env(safe-area-inset-top)) 12px 8px;gap:6px;flex-wrap:wrap}
   .ap-title{font-size:13px;white-space:nowrap;flex:0 0 auto}
@@ -3334,9 +3388,10 @@ function menuIcon(name) {
   .ap-drawer{max-height:52%}
   .ap-body > .ap-turn{width:calc(100% - 20px);max-width:100%}
   .ap-body{padding:12px 0}
-  .ap-statusline{width:calc(100% - 20px);max-width:100%;margin:0 auto 6px;padding:0 2px;gap:4px 8px;font-size:10.5px}
-  .ap-compose{width:calc(100% - 16px);max-width:none;margin:6px auto calc(8px + env(safe-area-inset-bottom));border-radius:12px}
+  .ap-statusline{width:calc(100% - 20px);max-width:100%;margin:0 auto 6px;padding:0 2px;gap:4px 8px;font-size:10.5px;flex:0 0 auto}
+  .ap-compose{width:calc(100% - 16px);max-width:none;margin:6px auto calc(8px + env(safe-area-inset-bottom));border-radius:12px;flex:0 0 auto}
   .ap-textarea,.ap-compose .ap-textarea{font-size:16px}
+  /* 手机端提示文案（placeholder / 空态）在 JS 里按 isMobileUi() 切换，这里只管样式 */
   .ap-grip{display:none}
   .ap-mmap{display:none}
   .ap-rail{position:absolute;top:0;right:0;bottom:0;z-index:7;width:min(86vw,320px);background:var(--dsw-bg-surface,#19191b);box-shadow:-12px 0 32px rgba(0,0,0,.45)}
@@ -3345,6 +3400,15 @@ function menuIcon(name) {
   .ap-bubble.is-user{max-width:100%}
   .ap-plus{width:min(300px,calc(100vw - 16px))}
   .ap-mp{width:min(340px,calc(100vw - 16px))}
+  /* 输入框工具栏：手机上一行放下（＋ / 模型 / 权限 / 发送），不再挤成两行；隐藏占位的 note 与换行提示 */
+  .ap-toolbar{flex-wrap:nowrap;gap:4px;padding:2px 4px 4px}
+  .ap-tool{flex:0 0 auto;width:30px;height:30px}
+  .ap-mpick{max-width:min(46vw,190px);min-width:0;flex:1 1 auto;overflow:hidden}
+  .ap-mpick-txt{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}
+  .ap-mpick-think{display:none}
+  .ap-perm{max-width:34vw;flex:0 1 34vw;font-size:11px;overflow:hidden;text-overflow:ellipsis}
+  .ap-note{display:none}
+  .ap-send{flex:0 0 auto;width:30px;height:30px}
 }
 @media (hover:none){
   .ap-turn-actions{opacity:1}
@@ -5690,7 +5754,13 @@ function menuIcon(name) {
             turns: event.turns ?? message.turns,
             usage: event.usage ?? message.usage,
           }));
-          else if (event.kind === 'usage') patchTurn((message) => ({ ...message, usage: event.usage }));
+          else if (event.kind === 'usage') patchTurn((message) => ({
+            ...message,
+            usage: event.usage,
+            ...(event.turns != null ? { turns: event.turns } : {}),
+            ...(event.steps != null ? { steps: event.steps } : {}),
+            ...(event.model ? { model: event.model } : {}),
+          }));
           else if (event.kind === 'artifacts') patchTurn((message) => ({
             ...message,
             artifacts: (Array.isArray(event.items) ? event.items : [])
@@ -6808,7 +6878,9 @@ function menuIcon(name) {
               onClick: () => { store.set({ input: text }); inputRef.current?.focus(); },
             }, text))),
           h('div', { className: 'ap-empty-tip' },
-            'Enter 发送 · Shift+Enter 换行 · 输入 /help 看面板命令'))
+            isMobileUi()
+              ? '点输入框派任务，点右边「↑」发送 · 输入 /help 看面板命令'
+              : 'Enter 发送 · Shift+Enter 换行 · 输入 /help 看面板命令'))
         : messages.map((message, index) => {
           // mcode 的交付物标记（<deliver-assets><media src="…"/></deliver-assets>）：抽成卡片、从正文剥掉。
           const displaySource = message.role === 'assistant'
@@ -6966,8 +7038,9 @@ function menuIcon(name) {
         onPaste,
         placeholder: pendingApproval
           ? `有 ${pendingApproval} 个审批等你点「允许 / 拒绝」`
-          : viewBusy ? '正在运行…（Enter 把消息插进这一轮，■ 停止）'
-            : `给 ${label(cli)} 派任务，Enter 发送，Shift+Enter 换行`,
+          : viewBusy
+            ? (isMobileUi() ? '正在运行…（点「↑」把消息插进这一轮，■ 停止）' : '正在运行…（Enter 把消息插进这一轮，■ 停止）')
+            : (isMobileUi() ? `给 ${label(cli)} 派任务，点右边「↑」发送` : `给 ${label(cli)} 派任务，Enter 发送，Shift+Enter 换行`),
       }),
       h('input', {
         ref: fileRef,
@@ -7091,7 +7164,9 @@ function menuIcon(name) {
       })(),
       h('div', { className: 'ap-rail-title', style: { marginTop: 4 } }, '提示'),
       h('div', { className: 'ap-rail-file', style: { whiteSpace: 'normal', lineHeight: 1.7, color: FAINT } },
-        'Enter 发送 · Shift+Enter 换行 · 工具调用折在气泡顶部')) : null)));
+        isMobileUi()
+          ? '点「↑」发送 · 工具调用折在气泡顶部'
+          : 'Enter 发送 · Shift+Enter 换行 · 工具调用折在气泡顶部')) : null)));
     }
 
     /**

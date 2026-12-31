@@ -33,7 +33,7 @@
 html{color-scheme:dark}
 html,body{height:100%;margin:0;background:var(--dsw-bg);color:var(--dsw-text-primary);font-family:var(--dsw-font-family);-webkit-font-smoothing:antialiased;line-break:strict}
 #root{height:100%;height:100dvh}
-.pt-shell{display:flex;height:100%}
+.pt-shell{display:flex;height:var(--pt-app-height,100%)}
 .pt-side{width:232px;flex:none;border-right:1px solid var(--dsw-border);background:#0f0f10;display:flex;flex-direction:column;padding:16px 8px 12px;gap:2px;overflow:auto}
 .pt-side h1{font-size:13px;font-weight:500;color:var(--dsw-text-secondary);margin:0 8px 12px;letter-spacing:0}
 .pt-item{display:flex;align-items:center;gap:10px;width:100%;height:36px;padding:0 8px;border:0;border-radius:8px;background:none;cursor:pointer;color:var(--dsw-text-secondary);font:inherit;font-size:13px;text-align:left;user-select:none;transition:background .12s,color .12s}
@@ -70,7 +70,10 @@ html,body{height:100%;margin:0;background:var(--dsw-bg);color:var(--dsw-text-pri
 
 /* 手机适配（2027-01-01）：左侧席位栏变成顶部横向条，主区占满剩余高度 */
 @media (max-width:760px){
-  .pt-shell{flex-direction:column;height:100dvh}
+  html,body{overflow:hidden;overscroll-behavior:none;height:100dvh}
+  body{position:fixed;inset:0;width:100%}
+  #root{height:100%}
+  .pt-shell{flex-direction:column;height:var(--pt-app-height,100dvh);overflow:hidden}
   .pt-side{width:100%;flex:0 0 auto;flex-direction:row;align-items:center;gap:4px;padding:calc(6px + env(safe-area-inset-top)) 8px 6px;border-right:0;border-bottom:1px solid var(--dsw-border);overflow-x:auto;overflow-y:hidden;-webkit-overflow-scrolling:touch;scrollbar-width:none}
   .pt-side::-webkit-scrollbar{display:none}
   .pt-side h1{display:none}
