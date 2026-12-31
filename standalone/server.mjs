@@ -17,6 +17,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { apply } from '../index.js'
 import { panelVersion } from '../version.js'
+import { createAuth } from './auth.mjs'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const ROOT = path.resolve(HERE, '..')
@@ -43,6 +44,8 @@ const ctx = {
 const HOME_DIR = process.env.PI_TOWER_CWD || process.cwd()
 const DATA_DIR = process.env.PI_TOWER_DATA || path.join(ROOT, 'data')
 const HUB_ADMIN_TOKEN_FILE = process.env.HUB_ADMIN_TOKEN_FILE || path.join(DATA_DIR, 'hub.tok')
+// 访问口令与数据文件同目录（不在 git 里）：首次启动自动生成口令。
+const auth = createAuth({ dataDir: DATA_DIR, log: (message) => console.log(message) })
 
 // 路径全部交给自动发现（discover.js：~/.local/bin → PATH → npm 全局 → 常见安装位置）。
 // 工作目录默认当前目录；需要按席位分开时，在 ~/.dsh/ai-panel-config.json 里写 claudeCwd 等。
@@ -63,7 +66,7 @@ apply(ctx, {
   hubAdminTokenFile: HUB_ADMIN_TOKEN_FILE,
 })
 
-const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json; charset=utf-8', '.svg': 'image/svg+xml' }
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json; charset=utf-8', '.webmanifest': 'application/manifest+json; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png' }
 const FILES = {
   '/': path.join(HERE, 'host.html'),
   '/standalone/host.js': path.join(HERE, 'host.js'),
@@ -71,6 +74,11 @@ const FILES = {
   '/standalone/vendor/react.production.min.js': path.join(HERE, 'vendor/react.production.min.js'),
   '/standalone/vendor/react-dom.production.min.js': path.join(HERE, 'vendor/react-dom.production.min.js'),
   '/client.js': path.join(ROOT, 'client.js'),
+  '/sw.js': path.join(HERE, 'sw.js'),
+  '/standalone/manifest.webmanifest': path.join(HERE, 'manifest.webmanifest'),
+  '/standalone/icon-192.png': path.join(HERE, 'icon-192.png'),
+  '/standalone/icon-512.png': path.join(HERE, 'icon-512.png'),
+  '/standalone/icon-maskable-512.png': path.join(HERE, 'icon-maskable-512.png'),
 }
 
 /** 反代到内网 apihub：原样透传方法/头/体，流式（SSE）边读边写。 */
@@ -95,6 +103,9 @@ function proxy(req, res, overridePath) {
 
 const srv = http.createServer((req, res) => {
   const u = new URL(req.url ?? '/', 'http://localhost')
+  // 访问鉴权：/login 与 /dsh-ai-panel/auth/* 自处理；其余先放行或拦下（本机免登录）
+  if (auth.handle(req, res, u)) return
+  if (!auth.allow(req, res, u)) return
   const f = FILES[u.pathname]
   if (f) {
     fs.readFile(f, (err, buf) => {

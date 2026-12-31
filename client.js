@@ -3293,6 +3293,62 @@ function menuIcon(name) {
 .ap-link{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;padding:0;border:none;border-radius:4px;background:none;color:var(--dsw-text-muted, #8e8e93);cursor:pointer;transition:color .12s,background .12s}
 .ap-link:hover{background:rgba(237,237,237,.06);color:var(--dsw-text-secondary, #475569)}
 .ap-link:focus-visible{outline:1px solid var(--dsw-text-muted, #8e8e93);outline-offset:1px}
+/* ── 全局搜索 / 命令面板（Ctrl/⌘+K，2027-01-01）────────────── */
+.ap-cmdk-backdrop{position:fixed;inset:0;z-index:2147483550;background:rgba(0,0,0,.58);display:flex;align-items:flex-start;justify-content:center;padding:min(12vh,96px) 16px 16px;box-sizing:border-box}
+.ap-cmdk{width:min(620px,100%);max-height:min(72vh,620px);display:flex;flex-direction:column;box-sizing:border-box;background:var(--dsw-bg-surface,#19191b);border:1px solid var(--dsw-border,rgba(237,237,237,.14));border-radius:14px;box-shadow:0 24px 64px rgba(0,0,0,.55);overflow:hidden;color:var(--dsw-text-primary,#ededed);font-size:13px}
+.ap-cmdk-head{flex:0 0 auto;display:flex;align-items:center;gap:10px;padding:12px 14px;border-bottom:1px solid var(--dsw-border,rgba(237,237,237,.08))}
+.ap-cmdk-input{flex:1 1 auto;min-width:0;border:0;outline:0;background:none;color:inherit;font:inherit;font-size:14px;line-height:1.4}
+.ap-cmdk-input::placeholder{color:var(--dsw-text-muted,#8e8e93)}
+.ap-cmdk-esc{flex:0 0 auto;font-size:11px;color:var(--dsw-text-muted,#8e8e93);border:1px solid var(--dsw-border,rgba(237,237,237,.12));border-radius:6px;padding:2px 6px;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+.ap-cmdk-list{flex:1 1 auto;min-height:0;overflow-y:auto;padding:6px}
+.ap-cmdk-group{padding:8px 8px 4px;font-size:11px;color:var(--dsw-text-muted,#8e8e93);letter-spacing:.04em}
+.ap-cmdk-row{display:flex;align-items:center;gap:10px;width:100%;box-sizing:border-box;padding:7px 9px;border:0;border-radius:8px;background:none;color:inherit;font:inherit;text-align:left;cursor:pointer}
+.ap-cmdk-row:hover,.ap-cmdk-row.is-on{background:rgba(237,237,237,.08)}
+.ap-cmdk-ico{flex:0 0 auto;width:18px;height:18px;display:inline-flex;align-items:center;justify-content:center;color:var(--dsw-text-muted,#8e8e93)}
+.ap-cmdk-text{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:1px}
+.ap-cmdk-title{font-size:12.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ap-cmdk-sub{font-size:11px;color:var(--dsw-text-muted,#8e8e93);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ap-cmdk-meta{flex:0 0 auto;font-size:11px;color:var(--dsw-text-muted,#8e8e93);white-space:nowrap}
+.ap-cmdk-empty{padding:24px 12px;text-align:center;color:var(--dsw-text-muted,#8e8e93);font-size:12px}
+.ap-cmdk-foot{flex:0 0 auto;display:flex;gap:14px;padding:8px 14px;border-top:1px solid var(--dsw-border,rgba(237,237,237,.08));font-size:11px;color:var(--dsw-text-muted,#8e8e93)}
+.ap-cmdk-foot b{font-weight:500;color:var(--dsw-text-secondary,#a1a1a6)}
+.ap-notify-pop{position:fixed;right:14px;bottom:14px;z-index:2147483560;width:min(320px,calc(100vw - 28px));box-sizing:border-box;padding:12px 14px;border-radius:12px;border:1px solid var(--dsw-border,rgba(237,237,237,.14));background:var(--dsw-bg-surface,#19191b);box-shadow:0 16px 48px rgba(0,0,0,.5);color:var(--dsw-text-primary,#ededed);font-size:12px;line-height:1.6}
+.ap-notify-pop h3{margin:0 0 4px;font-size:13px;font-weight:600}
+.ap-notify-pop p{margin:0 0 10px;color:var(--dsw-text-secondary,#a1a1a6)}
+.ap-notify-pop .ap-notify-actions{display:flex;gap:8px;justify-content:flex-end}
+.ap-notify-btn{border:1px solid var(--dsw-border,rgba(237,237,237,.14));border-radius:7px;background:none;color:inherit;font:inherit;font-size:12px;padding:5px 10px;cursor:pointer}
+.ap-notify-btn.pri{background:#e0a83c;border-color:#e0a83c;color:#141415;font-weight:600}
+/* ── 手机适配（2027-01-01）────────────────────────────────── */
+.ap-rail-close{display:none;align-self:flex-end;border:1px solid var(--dsw-border,rgba(237,237,237,.14));border-radius:7px;background:none;color:var(--dsw-text-secondary,#a1a1a6);font:inherit;font-size:12px;padding:5px 10px;cursor:pointer}
+@media (max-width:760px){
+  .ap-panel{height:100%;max-height:100dvh}
+  .ap-rail-close{display:inline-flex}
+  .ap-head{padding:calc(8px + env(safe-area-inset-top)) 12px 8px;gap:6px;flex-wrap:wrap}
+  .ap-title{font-size:13px;white-space:nowrap;flex:0 0 auto}
+  .ap-brand{display:none}
+  .ap-status{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px;background:none;padding:0}
+  .ap-actions{margin-left:0;flex:1 1 100%;gap:4px;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;-webkit-overflow-scrolling:touch}
+  .ap-actions::-webkit-scrollbar{display:none}
+  .ap-actions .ap-chip{flex:0 0 auto;white-space:nowrap}
+  .ap-chip{padding:5px 8px;font-size:11.5px}
+  .ap-drawer{max-height:52%}
+  .ap-body > .ap-turn{width:calc(100% - 20px);max-width:100%}
+  .ap-body{padding:12px 0}
+  .ap-statusline{width:calc(100% - 20px);max-width:100%;margin:0 auto 6px;padding:0 2px;gap:4px 8px;font-size:10.5px}
+  .ap-compose{width:calc(100% - 16px);max-width:none;margin:6px auto calc(8px + env(safe-area-inset-bottom));border-radius:12px}
+  .ap-textarea,.ap-compose .ap-textarea{font-size:16px}
+  .ap-grip{display:none}
+  .ap-mmap{display:none}
+  .ap-rail{position:absolute;top:0;right:0;bottom:0;z-index:7;width:min(86vw,320px);background:var(--dsw-bg-surface,#19191b);box-shadow:-12px 0 32px rgba(0,0,0,.45)}
+  .ap-rail-lead{display:none}
+  .ap-health{width:calc(100% - 16px);max-width:100%}
+  .ap-bubble.is-user{max-width:100%}
+  .ap-plus{width:min(300px,calc(100vw - 16px))}
+  .ap-mp{width:min(340px,calc(100vw - 16px))}
+}
+@media (hover:none){
+  .ap-turn-actions{opacity:1}
+}
 `;
 
     const timeAgo = (ms) => {
@@ -4258,8 +4314,103 @@ function menuIcon(name) {
     const DRAFT_FIELDS = ['input'];
     const BUSY_FIELDS = ['busy'];
 
+    /**
+     * ★ 2027-01-01 完成提醒（通知 + 提示音）：
+     *   - 浏览器「桌面通知」：页面在后台（切了别的标签/最小化）时，回合结束或
+     *     弹出审批卡就发系统通知，点通知回到面板；
+     *   - 提示音：WebAudio 合成两声短音（不需要任何音频文件），默认关、在弹窗
+     *     里或「设置」里打开（浏览器要求用户手势后才能播声音）。
+     * 设置存 localStorage：dsh-ai-panel:notify = { desktop:bool, sound:bool }
+     * 已在页面内时用 document.hidden 判断；后台才提醒（前台不吵人）。
+     */
+    const NOTIFY_KEY = 'dsh-ai-panel:notify';
+    const NotifyHub = (() => {
+      let settings = { desktop: false, sound: false };
+      try {
+        const raw = JSON.parse(localStorage.getItem(NOTIFY_KEY) || '{}');
+        if (raw && typeof raw === 'object') settings = { desktop: Boolean(raw.desktop), sound: Boolean(raw.sound) };
+      } catch { /* 默认全关 */ }
+      const listeners = new Set();
+      const save = () => {
+        try { localStorage.setItem(NOTIFY_KEY, JSON.stringify(settings)); } catch { /* 无存储 */ }
+        for (const notify of listeners) { try { notify() } catch { /* gone */ } }
+      };
+      let audioCtx = null;
+      const beep = () => {
+        if (typeof window === 'undefined') return;
+        try {
+          const Ctor = window.AudioContext || window.webkitAudioContext;
+          if (!Ctor) return;
+          if (!audioCtx) audioCtx = new Ctor();
+          if (audioCtx.state === 'suspended') { try { void audioCtx.resume(); } catch { /* 需手势 */ } }
+          const t0 = audioCtx.currentTime;
+          for (const [when, freq, dur] of [[0, 880, 0.11], [0.16, 1320, 0.14]]) {
+            const osc = audioCtx.createOscillator();
+            const gain = audioCtx.createGain();
+            osc.type = 'sine';
+            osc.frequency.value = freq;
+            gain.gain.setValueAtTime(0.0001, t0 + when);
+            gain.gain.exponentialRampToValueAtTime(0.12, t0 + when + 0.015);
+            gain.gain.exponentialRampToValueAtTime(0.0001, t0 + when + dur);
+            osc.connect(gain).connect(audioCtx.destination);
+            osc.start(t0 + when);
+            osc.stop(t0 + when + dur + 0.03);
+          }
+        } catch { /* 自动播放被拦 / 无音频设备：忽略 */ }
+      };
+      const fire = ({ title, body, tag, kind = 'done' }) => {
+        if (typeof document === 'undefined') return;
+        const background = Boolean(document.hidden);
+        if (!background) return;
+        if (settings.sound) beep();
+        if (!settings.desktop) return;
+        try {
+          if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
+          const n = new Notification(title, { body: String(body || '').slice(0, 240), tag: tag || `pi-tower-${kind}`, silent: true });
+          n.onclick = () => {
+            try { window.focus(); } catch { /* ignore */ }
+            try { n.close(); } catch { /* ignore */ }
+          };
+          setTimeout(() => { try { n.close() } catch { /* ignore */ } }, 12000);
+        } catch { /* 某些浏览器要 SW 才能弹，忽略 */ }
+      };
+      const requestDesktop = async () => {
+        try {
+          if (typeof Notification === 'undefined') return { ok: false, error: '这个浏览器不支持桌面通知' };
+          if (Notification.permission === 'granted') return { ok: true };
+          if (Notification.permission === 'denied') return { ok: false, error: '浏览器已禁止通知，请在地址栏左侧的站点设置里允许' };
+          const result = await Notification.requestPermission();
+          return result === 'granted' ? { ok: true } : { ok: false, error: '你还没有允许通知' };
+        } catch (error) {
+          return { ok: false, error: String((error && error.message) || error) };
+        }
+      };
+      return {
+        get: () => settings,
+        subscribe: (notify) => { listeners.add(notify); return () => listeners.delete(notify) },
+        enableDesktop: async () => {
+          const r = await requestDesktop();
+          if (r.ok) { settings = { ...settings, desktop: true }; save(); }
+          return r;
+        },
+        setDesktop: (on) => { settings = { ...settings, desktop: Boolean(on) }; save(); },
+        setSound: (on) => {
+          settings = { ...settings, sound: Boolean(on) };
+          save();
+          if (on) beep();   // 打开时响一声，确认音量 / 音频权限可用
+        },
+        fire,
+        beep,
+      };
+    })();
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+      // 第一次用户交互后把 AudioContext 唤醒（浏览器自动播放策略），之后提示音才能响
+      const wake = () => { try { NotifyHub.beep && null; } catch { /* ignore */ } };
+      window.addEventListener('pointerdown', wake, { once: true });
+    }
+
     /** 后台完成提醒：不在这个标签页时在标题前加 ●，切回来自动还原。 */
-    const markBackgroundDone = () => {
+    const markBackgroundDone = (threadTitleText = '') => {
       if (typeof document === 'undefined' || !document.hidden) return;
       const base = document.title.startsWith('● 有新回复 · ')
         ? document.title.slice('● 有新回复 · '.length)
@@ -4590,6 +4741,212 @@ function menuIcon(name) {
       ));
     }
 
+    // ---------------------------------------------------------------------------
+    // 全局搜索 / 命令面板（Ctrl/⌘+K，2027-01-01）
+    //   一个入口做三件事：跨席位搜会话与消息、快速切席位/开新对话、开关提醒。
+    //   渲染在 Panel 里（toBody 挂 body），键盘 ↑↓ / Enter / Esc，点外面关。
+    // ---------------------------------------------------------------------------
+    const SEAT_CLI_ORDER = ['claude', 'codex', 'pi', 'opencode', 'kimi', 'mcode'];
+    const SEAT_HASH_ID = { claude: 'ai-claude', codex: 'ai-codex', pi: 'ai-pi', opencode: 'ai-opencode', kimi: 'ai-kimi', mcode: 'ai-mcode' };
+    const switchSeatTo = (targetCli) => {
+      if (typeof document === 'undefined') return false;
+      const node = document.querySelector(`.ap-side[data-ap-cli="${targetCli}"]`);
+      const clickable = node?.closest?.('button,[role="button"],a') || node?.parentElement;
+      if (clickable && typeof clickable.click === 'function') { clickable.click(); return true; }
+      try { location.hash = `#seat=${SEAT_HASH_ID[targetCli] || ''}`; return true } catch { return false }
+    };
+    const paletteSnippet = (text, needle) => {
+      const flat = String(text || '').replace(/\s+/g, ' ').trim();
+      if (!flat) return '';
+      const at = needle ? flat.toLowerCase().indexOf(needle.toLowerCase()) : -1;
+      if (at < 0) return flat.slice(0, 110);
+      const from = Math.max(0, at - 42);
+      return `${from > 0 ? '…' : ''}${flat.slice(from, at + 68)}${at + 68 < flat.length ? '…' : ''}`;
+    };
+    function searchPalette(query, currentCli) {
+      const needle = String(query || '').trim().toLowerCase();
+      const groups = [];
+      // ① 命令
+      const cmds = [
+        { id: 'cmd-new', title: `新建对话`, sub: `${label(currentCli)} 里开一条新会话`, meta: '命令', run: () => { STORES[currentCli]?.startThread?.(); } },
+        ...SEAT_CLI_ORDER.filter((seat) => seat !== currentCli).map((seat) => ({
+          id: `cmd-seat-${seat}`,
+          title: `切换到 ${label(seat)}`,
+          sub: seat === 'codex' || seat === 'mcode' ? '独立席位面板' : '独立席位面板',
+          meta: '席位',
+          run: () => { switchSeatTo(seat); },
+        })),
+      ];
+      const cmdHits = cmds.filter((cmd) => !needle || `${cmd.title} ${cmd.sub}`.toLowerCase().includes(needle));
+      if (cmdHits.length) groups.push({ title: '命令', items: cmdHits.slice(0, 10) });
+
+      // ② 会话（全部席位）
+      const threadHits = [];
+      for (const seat of SEAT_CLI_ORDER) {
+        const state = STORES[seat]?.get?.();
+        if (!state || !Array.isArray(state.threads)) continue;
+        for (const thread of state.threads) {
+          const title = threadTitle(thread);
+          const hay = [title, ...(thread.messages || []).map((m) => m.text || '')].join('\n').toLowerCase();
+          if (needle && !hay.includes(needle)) continue;
+          const lastText = [...(thread.messages || [])].reverse().find((m) => (m.text || '').trim())?.text || '';
+          threadHits.push({
+            id: `th-${seat}-${thread.key}`,
+            title,
+            sub: `${label(seat)} · ${snippetOr(needle ? paletteSnippet(lastText, needle) : paletteSnippet(lastText, ''), '（还没有消息）')}`,
+            meta: timeAgo(thread.updatedAt || thread.messages?.[thread.messages.length - 1]?.ts || Date.now()),
+            run: () => {
+              if (seat !== currentCli) switchSeatTo(seat);
+              setTimeout(() => { STORES[seat]?.openThread?.(thread.key); }, 60);
+            },
+            _score: needle && title.toLowerCase().includes(needle) ? 0 : 1,
+          });
+        }
+      }
+      threadHits.sort((a, b) => (a._score - b._score) || 0);
+      if (threadHits.length) groups.push({ title: needle ? `会话（${threadHits.length}）` : '会话', items: threadHits.slice(0, 14) });
+
+      // ③ 消息内容
+      if (needle.length >= 2) {
+        const msgHits = [];
+        for (const seat of SEAT_CLI_ORDER) {
+          const state = STORES[seat]?.get?.();
+          if (!state || !Array.isArray(state.threads)) continue;
+          for (const thread of state.threads) {
+            for (const message of (thread.messages || [])) {
+              const text = String(message.text || '');
+              if (!text || !text.toLowerCase().includes(needle)) continue;
+              msgHits.push({
+                id: `msg-${seat}-${thread.key}-${message.id || msgHits.length}`,
+                title: paletteSnippet(text, needle),
+                sub: `${label(seat)} · ${threadTitle(thread)} · ${message.role === 'user' ? '我' : label(seat)}`,
+                meta: timeAgo(message.ts || thread.updatedAt || Date.now()),
+                run: () => {
+                  if (seat !== currentCli) switchSeatTo(seat);
+                  setTimeout(() => {
+                    STORES[seat]?.openThread?.(thread.key);
+                    if (message.id && typeof window !== 'undefined') {
+                      window.dispatchEvent(new CustomEvent('pi-tower:focus-message', { detail: { cli: seat, threadKey: thread.key, messageId: message.id } }));
+                    }
+                  }, 60);
+                },
+              });
+              if (msgHits.length >= 40) break;
+            }
+            if (msgHits.length >= 40) break;
+          }
+          if (msgHits.length >= 40) break;
+        }
+        if (msgHits.length) groups.push({ title: `消息内容（${msgHits.length}）`, items: msgHits.slice(0, 14) });
+      }
+      return groups;
+    }
+    const snippetOr = (value, fallback) => (value ? value : fallback);
+
+    function CommandPalette({ cli, onClose }) {
+      const [query, setQuery] = React.useState('');
+      const [active, setActive] = React.useState(0);
+      const inputRef = React.useRef(null);
+      const groups = React.useMemo(() => searchPalette(query, cli), [query, cli]);
+      const flat = React.useMemo(() => groups.flatMap((group) => group.items.map((item) => ({ ...item, group: group.title }))), [groups]);
+      React.useEffect(() => { try { inputRef.current?.focus() } catch { /* ignore */ } }, []);
+      React.useEffect(() => { setActive(0) }, [query]);
+      const clampActive = (value) => (flat.length ? ((value % flat.length) + flat.length) % flat.length : 0);
+      const pick = (item) => {
+        if (!item) return;
+        try { onClose(); } catch { /* ignore */ }
+        try { item.run(); } catch (error) { console.error(error) }
+      };
+      React.useEffect(() => {
+        const onKey = (event) => {
+          if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); onClose(); return }
+          if (event.key === 'ArrowDown') { event.preventDefault(); setActive((i) => clampActive(i + 1)); return }
+          if (event.key === 'ArrowUp') { event.preventDefault(); setActive((i) => clampActive(i - 1)); return }
+          if (event.key === 'Enter') { event.preventDefault(); pick(flat[clampActive(active)]); return }
+        };
+        window.addEventListener('keydown', onKey, true);
+        return () => window.removeEventListener('keydown', onKey, true);
+      });
+      let cursor = -1;
+      return toBody(h('div', {
+        className: 'ap-cmdk-backdrop',
+        onMouseDown: (event) => { if (event.target === event.currentTarget) onClose(); },
+      },
+      h('div', { className: 'ap-cmdk', role: 'dialog', 'aria-label': '全局搜索与命令' },
+        h('div', { className: 'ap-cmdk-head' },
+          h('svg', { width: 16, height: 16, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round', 'aria-hidden': true, style: { flex: '0 0 auto', opacity: .7 } },
+            h('circle', { cx: 11, cy: 11, r: 7 }), h('path', { d: 'M20 20l-4.2-4.2' })),
+          h('input', {
+            ref: inputRef,
+            className: 'ap-cmdk-input',
+            value: query,
+            onChange: (event) => setQuery(event.target.value),
+            placeholder: '搜索全部席位的会话与消息，或输入命令…',
+            'aria-label': '搜索会话与命令',
+            spellCheck: false,
+          }),
+          h('span', { className: 'ap-cmdk-esc' }, 'Esc')),
+        h('div', { className: 'ap-cmdk-list' },
+          flat.length === 0
+            ? h('div', { className: 'ap-cmdk-empty' }, `没有匹配「${query}」的会话、消息或命令`)
+            : groups.map((group) => [
+              h('div', { key: `g-${group.title}`, className: 'ap-cmdk-group' }, group.title),
+              ...group.items.map((item) => {
+                cursor += 1;
+                const at = cursor;
+                return h('button', {
+                  key: item.id,
+                  type: 'button',
+                  className: `ap-cmdk-row${at === active ? ' is-on' : ''}`,
+                  onMouseEnter: () => setActive(at),
+                  onClick: () => pick(item),
+                },
+                h('span', { className: 'ap-cmdk-ico' }, String(item.id).startsWith('msg-') ? h('svg', { width: 15, height: 15, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true },
+                  h('path', { d: 'M21 12a8 8 0 0 1-8 8H5l-2 2V12a8 8 0 0 1 8-8h2a8 8 0 0 1 8 8Z' }))
+                  : String(item.id).startsWith('th-') ? h('svg', { width: 15, height: 15, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true },
+                    h('path', { d: 'M4 5h16M4 10h16M4 15h10' }))
+                    : h('svg', { width: 15, height: 15, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true },
+                      h('path', { d: 'M5 12l5 5L20 6' }))),
+                h('span', { className: 'ap-cmdk-text' },
+                  h('span', { className: 'ap-cmdk-title' }, item.title),
+                  h('span', { className: 'ap-cmdk-sub' }, item.sub)),
+                h('span', { className: 'ap-cmdk-meta' }, item.meta));
+              }),
+            ])),
+        h('div', { className: 'ap-cmdk-foot' },
+          h('span', null, h('b', null, '↑↓'), ' 选择'),
+          h('span', null, h('b', null, 'Enter'), ' 打开'),
+          h('span', null, h('b', null, 'Ctrl/⌘+K'), ' 随时呼出')))));
+    }
+
+    /** 完成提醒设置（通知 + 提示音）：一个小浮层，2 个开关 + 系统通知权限状态。 */
+    function NotifySettingsPopover({ onClose }) {
+      const settings = React.useSyncExternalStore(NotifyHub.subscribe, NotifyHub.get, NotifyHub.get);
+      const [note, setNote] = React.useState('');
+      const perm = typeof Notification !== 'undefined' ? Notification.permission : 'unsupported';
+      const toggleDesktop = async () => {
+        if (settings.desktop) { NotifyHub.setDesktop(false); setNote('已关闭桌面通知'); return; }
+        const result = await NotifyHub.enableDesktop();
+        setNote(result.ok ? '已开启桌面通知：页面在后台时，答完 / 需要审批会弹系统通知' : `开启失败：${result.error || '未知原因'}`);
+      };
+      return toBody(h('div', {
+        className: 'ap-cmdk-backdrop',
+        onMouseDown: (event) => { if (event.target === event.currentTarget) onClose() },
+      },
+      h('div', { className: 'ap-notify-pop', role: 'dialog', 'aria-label': '完成提醒设置', style: { position: 'fixed', left: '50%', top: '50%', right: 'auto', bottom: 'auto', transform: 'translate(-50%,-50%)', width: 'min(340px, calc(100vw - 28px))' } },
+        h('h3', null, '完成提醒'),
+        h('p', null, '页面不在前台时提醒你：答完了会发通知 / 响一声，弹出审批卡时也会提醒。'),
+        h('label', { style: { display: 'flex', alignItems: 'center', gap: 8, margin: '0 0 10px', cursor: 'pointer' } },
+          h('input', { type: 'checkbox', checked: settings.desktop, onChange: () => { void toggleDesktop() } }),
+          h('span', null, '桌面通知（系统弹窗）', perm === 'denied' ? h('span', { style: { color: '#f07075', fontSize: 11 } }, ' · 浏览器已禁止') : null)),
+        h('label', { style: { display: 'flex', alignItems: 'center', gap: 8, margin: '0 0 10px', cursor: 'pointer' } },
+          h('input', { type: 'checkbox', checked: settings.sound, onChange: (event) => NotifyHub.setSound(event.target.checked) }),
+          h('span', null, '提示音（扬声器响两声）')),
+        note ? h('p', { style: { color: '#a1a1a6', margin: '0 0 10px' } }, note) : null,
+        h('div', { className: 'ap-notify-actions' },
+          h('button', { type: 'button', className: 'ap-notify-btn pri', onClick: onClose }, '好了')))));
+    }
+
     function Panel({ cli }) {
       const store = STORES[cli];
       const state = useStoreFields(store, PANEL_FIELDS);
@@ -4647,6 +5004,36 @@ function menuIcon(name) {
       const mdVendorV = React.useSyncExternalStore(subscribeMdVendor, mdVendorVersion, mdVendorVersion);
       // 每个接入飞书的席位右上角的配置抽屉（只对五个席位显示，Hermes/OpenClaw 用官方插件）
       const [showFeishu, setShowFeishu] = React.useState(false);
+      // ★ 2027-01-01：全局搜索/命令面板（Ctrl/⌘+K）与「完成提醒」设置浮层
+      const [paletteOpen, setPaletteOpen] = React.useState(false);
+      const [notifyOpen, setNotifyOpen] = React.useState(false);
+      // ★ 2027-01-01：命令面板里点了某条消息 → 滚过去并闪一下（自定义事件带着 messageId，
+      //   消息节点上有 data-mid；等一帧再看 DOM）
+      React.useEffect(() => {
+        const onFocusMessage = (event) => {
+          const detail = event && event.detail ? event.detail : {};
+          if (detail.cli && detail.cli !== cli) return;
+          const flash = (attempt) => {
+            const node = typeof document !== 'undefined' ? document.querySelector(`.ap-turn[data-mid="${String(detail.messageId || '').replace(/"/g, '')}"]`) : null;
+            if (!node) {
+              if (attempt < 8) window.setTimeout(() => flash(attempt + 1), 120);
+              return;
+            }
+            if (typeof node.scrollIntoView === 'function') {
+              try { node.scrollIntoView({ block: 'center', behavior: 'smooth' }); } catch { /* ignore */ }
+            }
+            try {
+              const old = node.style.background;
+              node.style.transition = 'background .2s';
+              node.style.background = 'rgba(224,168,60,.12)';
+              window.setTimeout(() => { node.style.background = old || ''; }, 1600);
+            } catch { /* ignore */ }
+          };
+          flash(0);
+        };
+        window.addEventListener('pi-tower:focus-message', onFocusMessage);
+        return () => window.removeEventListener('pi-tower:focus-message', onFocusMessage);
+      }, [cli]);
       // 产物：这次对话交回来的文件 + 工作目录里最近改过的文件，点开就能看
       const [showArts, setShowArts] = React.useState(false);
       // L2：定时任务与「主动汇报」收件箱
@@ -5271,12 +5658,21 @@ function menuIcon(name) {
             diffs: [...(message.diffs || []), { path: event.path, before: event.before, after: event.after, patch: event.patch }],
           }));
           else if (event.kind === 'notice') patchTurn((message) => ({ ...message, notices: [...(message.notices || []), String(event.text || '')].slice(-6) }));
-          else if (event.kind === 'approval') patchTurn((message) => ({
-            ...message,
-            approvals: [...(message.approvals || []), {
-              id: event.id, tool: event.tool, detail: event.detail, args: event.args, decided: null,
-            }].slice(-12),
-          }));
+          else if (event.kind === 'approval') {
+            patchTurn((message) => ({
+              ...message,
+              approvals: [...(message.approvals || []), {
+                id: event.id, tool: event.tool, detail: event.detail, args: event.args, decided: null,
+              }].slice(-12),
+            }));
+            const holder = (STORES[cli].get().threads || []).find((item) => item.key === threadKey);
+            NotifyHub.fire({
+              kind: 'approval',
+              tag: `pi-tower-approval-${event.id || Date.now()}`,
+              title: `${label(cli)} 需要你批准`,
+              body: `${event.tool || '工具'} · ${String(event.detail || '').slice(0, 180)}${holder?.title ? `（${holder.title}）` : ''}`,
+            });
+          }
           else if (event.kind === 'approval-end') patchTurn((message) => ({
             ...message,
             approvals: (message.approvals || []).map((item) => (item.id === event.id
@@ -5308,6 +5704,17 @@ function menuIcon(name) {
             if (!Object.keys(STORES[cli].get().runs || {}).length) setModelNote('');
             markBackgroundDone();
             BUSY_HUB.refresh();
+            const after = STORES[cli].get();
+            const holder = (after.threads || []).find((item) => item.key === threadKey);
+            const last = [...(holder?.messages || [])].reverse();
+            const answer = last.find((item) => item.role === 'assistant' && (item.text || '').trim());
+            const failed = last.find((item) => item.role === 'assistant' && item.error);
+            NotifyHub.fire({
+              kind: 'done',
+              tag: `pi-tower-done-${threadKey}`,
+              title: failed ? `${label(cli)} 这一轮出错了` : `${label(cli)} 答完了`,
+              body: `${holder?.title ? `${holder.title}：` : ''}${String(failed?.error || answer?.text || '').replace(/\s+/g, ' ').trim().slice(0, 200)}`,
+            });
           }
         } catch { /* malformed event */ }
         return finished;
@@ -5931,6 +6338,19 @@ function menuIcon(name) {
         send()
       };
 
+      // ★ 2027-01-01：Ctrl/⌘+K 呼出全局搜索/命令面板（输入框里也生效；系统/浏览器占用时由浏览器先吃）。
+      React.useEffect(() => {
+        const onGlobalKey = (event) => {
+          const key = String(event.key || '').toLowerCase();
+          if (key !== 'k' || !(event.ctrlKey || event.metaKey) || event.altKey) return;
+          event.preventDefault();
+          event.stopPropagation();
+          setPaletteOpen((value) => !value);
+        };
+        window.addEventListener('keydown', onGlobalKey, true);
+        return () => window.removeEventListener('keydown', onGlobalKey, true);
+      }, []);
+
       // Neutral accents from the host palette: all five panels should read like
       // one product; the agent's own icon carries its identity.
       const themeVars = {
@@ -6095,11 +6515,25 @@ function menuIcon(name) {
             title: '会话详情：会话列表、会话 id、本轮成本、改动文件',
           }, showRail ? '收起详情' : '会话详情'),
           h('button', {
+            className: `ap-chip${paletteOpen ? ' is-on' : ''}`,
+            'aria-pressed': paletteOpen,
+            onClick: () => setPaletteOpen(true),
+            title: '全局搜索与命令面板（Ctrl/⌘+K）：跨席位搜会话和消息、快速切席位',
+          }, '搜索'),
+          h('button', {
+            className: `ap-chip${notifyOpen ? ' is-on' : ''}`,
+            'aria-pressed': notifyOpen,
+            onClick: () => setNotifyOpen(true),
+            title: '完成提醒：页面在后台时答完了发桌面通知 / 响提示音，需要审批也会提醒',
+          }, '提醒'),
+          h('button', {
             className: 'ap-chip',
             onClick: () => { store.startThread(); setShowHistory(false); },
           }, '新对话'))),
 
       showFeishu && FEISHU_UI_SEATS.has(cli) ? h(FeishuConfigDrawer, { cli, onClose: () => setShowFeishu(false) }) : null,
+      paletteOpen ? h(CommandPalette, { cli, onClose: () => setPaletteOpen(false) }) : null,
+      notifyOpen ? h(NotifySettingsPopover, { onClose: () => setNotifyOpen(false) }) : null,
       showHistory ? h('div', { className: 'ap-drawer' },
       h('div', { className: 'ap-history-search' },
         h('input', {
@@ -6393,6 +6827,7 @@ function menuIcon(name) {
           key: index,
           className: `ap-turn${message.role === 'user' ? ' is-user' : ''}${openuiBlocks.length ? ' has-openui' : ''}`,
           'data-user': message.role === 'user' ? '1' : '0',
+          'data-mid': message.id || undefined,
         },
         h('div', { className: 'ap-col' },
         (String(activeKey || '').startsWith('im:') || message.origin === 'feishu') ? h('div', {
@@ -6622,6 +7057,7 @@ function menuIcon(name) {
       statusLine),
 
       showRail && !showHome ? h('aside', { className: 'ap-rail' },
+      h('button', { type: 'button', className: 'ap-rail-close', onClick: toggleRail, title: '收起会话详情' }, '收起详情'),
       h('div', { className: 'ap-rail-lead' }, '这一栏是当前对话的只读信息：会话列表、模型与权限、会话 id、本轮成本、改过哪些文件。'),
       h('div', { className: 'ap-rail-title' }, '会话'),
       h('div', { className: 'ap-threads' },

@@ -3,7 +3,7 @@
 **一个界面，接入六个 AI 编程命令行助手**：Claude Code / Codex / Pi / OpenCode / Kimi Code / MiniMax Code。
 独立运行（不依赖 DSH 客户端），自带 **模型枢纽（hub）** 与**内置装机技能**——把技能交给你的 agent，它就能替你装好 CLI、配好模型。
 
-- 版本：`1.6.0`（语义化版本，唯一来源 `package.json`）
+- 版本：`1.7.0`（语义化版本，唯一来源 `package.json`）
 - 许可：MIT（见 [LICENSE](LICENSE)）
 - 运行环境：Linux / 飞牛 fnOS（Debian 12 底，x86_64），Node ≥ 22.19（建议 24），无需桌面环境
 
@@ -27,7 +27,11 @@
 
 | 模块 | 说明 |
 |---|---|
-| **统一对话** | 像聊天一样给任意一家派任务：流式输出、会话续接、历史、导出 Markdown、审批卡片、思考折叠、待办与 diff |
+| **统一对话** | 像聊天一样给任意一家派任务：流式输出、会话续接、历史、导出 Markdown、审批卡片、思考折叠、待办与 diff；同一席位可按会话并发（claude / pi / opencode / kimi 各跑各的） |
+| **访问保护** | 局域网/远程访问先到 `/login` 输访问口令（首次启动自动生成并存 `data/ai-panel-auth.json`；本机 127.0.0.1 免登录）；左下角「访问保护」可改口令 / 退出 |
+| **手机适配 + PWA** | ≤760px 窄屏布局；`manifest.webmanifest` + `sw.js` + 图标，手机「添加到主屏幕」可装成独立 App |
+| **完成提醒 + 提示音** | 页面在后台时答完 / 出错 / 弹出审批卡发系统桌面通知，可选两声提示音（WebAudio 合成） |
+| **全局搜索 / 命令面板** | `Ctrl/⌘+K` 跨六席搜会话与消息、快速切席位、新建对话，点结果自动跳转并定位到那条消息 |
 | **统一终端** | 真终端（xterm + node-pty），每家一个页签；可回看 / 复制 / 同步到对话 |
 | **模型枢纽（hub）** | 内置的本地 LLM 网关：一个入口（`/v1/chat/completions`、`/v1/responses`、`/v1/messages`）收拢六家模型；渠道 / 模型池 / 席位令牌 / 模型 ACL / 用量看板，在「模型枢纽」页里管理 |
 | **交付产物** | agent 写出的文件、这一轮新改的文件变成可点开的卡片：文本 / 代码 / 图片 / 视频 / 音频 / PDF / 网页内嵌预览 |
@@ -77,7 +81,9 @@ node standalone/server.mjs        # 默认 http://127.0.0.1:3111
 | `PI_TOWER_PORT` | `3111` | 派塔台监听端口 |
 | `APIHUB_UPSTREAM` | `http://127.0.0.1:3115` | 模型枢纽地址（派塔台 `/v1/*`、`/admin/api/*` 反代到这里） |
 | `PI_TOWER_CWD` | 当前目录 | 默认工作目录（各席位可用 `~/.dsh/ai-panel-config.json` 的 `claudeCwd` 等单独覆盖） |
-| `PI_TOWER_DATA` | `<项目目录>/data` | 派塔台数据目录（飞书凭据、共享线程、桌面状态） |
+| `PI_TOWER_DATA` | `<项目目录>/data` | 派塔台数据目录（访问口令、飞书凭据、共享线程、桌面状态） |
+| `PI_TOWER_PASSWORD` | 自动生成 | 固定访问口令（不设则首次启动生成随机口令并保存到 `<数据目录>/ai-panel-auth.json`） |
+| `PI_TOWER_AUTH` | 启用 | 设为 `off` 关闭访问鉴权（排障用） |
 | `HUB_ADMIN_TOKEN_FILE` | `<数据目录>/hub.tok` | 模型枢纽管理令牌文件 |
 
 ### 4. systemd（可选）
@@ -140,7 +146,9 @@ sudo systemctl enable --now pi-tower
 
 | 路径 | 内容 |
 |---|---|
-| `standalone/server.mjs` | Linux 独立宿主：静态页 + `/dsh-ai-panel/*` 路由 + 反代模型枢纽 |
+| `standalone/server.mjs` | Linux 独立宿主：静态页 + `/dsh-ai-panel/*` 路由 + 反代模型枢纽 + 访问鉴权 |
+| `standalone/auth.mjs` | 访问口令：登录页、签名 cookie、失败限速、改口令 |
+| `standalone/manifest.webmanifest` / `standalone/sw.js` | PWA：添加到主屏幕、只缓存外壳的 service worker |
 | `index.js` | 服务端：六家 CLI 的接入、路由、自动发现、技能 |
 | `client.js` | 面板前端（React，单文件） |
 | `hub/` | 模型枢纽源码（Go） |

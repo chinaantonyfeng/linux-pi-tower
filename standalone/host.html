@@ -2,8 +2,15 @@
 <html lang="zh-Hans">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#141415">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="派塔台">
 <title>Linux PI TOWER · 派塔台</title>
+<link rel="manifest" href="/standalone/manifest.webmanifest">
+<link rel="icon" href="/standalone/icon-192.png" type="image/png">
+<link rel="apple-touch-icon" href="/standalone/icon-192.png">
 <link rel="stylesheet" href="/standalone/host.css">
 </head>
 <body>
@@ -13,5 +20,13 @@
 <script src="/standalone/vendor/react-dom.production.min.js"></script>
 <script src="/standalone/host.js"></script>
 <script src="/client.js?v=__PI_TOWER_VERSION_VALUE__"></script>
+<script>
+// PWA：可安装到主屏、断网时外壳能打开（真正的内容仍要联网）。
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', function () {
+    navigator.serviceWorker.register('/sw.js').catch(function () { /* 非安全上下文（http 局域网）注册不了，忽略 */ });
+  });
+}
+</script>
 </body>
 </html>
