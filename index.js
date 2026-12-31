@@ -3183,6 +3183,9 @@ export function apply(ctx, rawConfig = {}) {
       // claude 的 API 错误文本（isApiErrorMessage 合成消息）：以前被当占位话丢掉，
       // 若这一轮 CLI 没再发 result 事件，面板就只剩半截话、看不到任何报错。
       let claudeApiError = ''
+      // ★ 2026-12-31：本轮实际用的模型（CLI 在 assistant 事件里自报的 model 字段）。
+      //   状态栏以前只显示 CLI 配置文件里的模型，选了别的模型后就对不上。
+      let claudeModel = ''
       let stderrTail = ''
 
       // Long tasks go quiet for minutes (a build, a slow tool), and the CLI is
@@ -3370,6 +3373,9 @@ export function apply(ctx, rawConfig = {}) {
             //   统一报错，避免正文里出现一段看似模型回答的错误文本）。
             const synthetic = String(event.message?.model ?? '') === '<synthetic>'
               || event.isApiErrorMessage === true
+            if (!synthetic && typeof event.message?.model === 'string' && event.message.model && event.message.model !== '<synthetic>') {
+              claudeModel = event.message.model
+            }
             if (event.isApiErrorMessage === true) {
               const apiErrText = blocks
                 .map((block) => (block?.type === 'text' ? String(block.text || '') : ''))
@@ -3438,19 +3444,58 @@ export function apply(ctx, rawConfig = {}) {
             if (event.session_id) sendSession(event.session_id)
             // Usage rides along so the panel can show the same stats line the
             // host UI has: turns, tokens, cache hit rate, speed, cost.
+            // ★ 2026-12-31：实测（claude 2.1.358，--resume 连跑两轮）：
+            //   - `usage` 是本次调用（= 面板这一轮）的量，逐轮可用；
+            //   - `total_cost_usd` / `modelUsage` 是**整场会话累计**（--resume 后会带上之前的钱）；
+            //   - `model_usage_since_last_result` 才是「上次 result 以来」的增量（带 costUSD）。
+            //   以前把 total_cost_usd 直接当本轮成本发给前端，状态栏和气泡显示的其实是
+            //   整场会话的钱，/cost 再把每条相加就翻了几倍。现在逐轮发本轮增量，
+            //   没有增量字段时才退回累计值并标 cumulative（前端只显示、不再相加）。
             const usage = event.usage ?? {}
+            const since = event.model_usage_since_last_result && typeof event.model_usage_since_last_result === 'object'
+              ? Object.entries(event.model_usage_since_last_result)
+              : []
+            let roundUsage = null
+            let roundCost = null
+            let roundModel = claudeModel || ''
+            if (since.length) {
+              const sum = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0 }
+              for (const [name, item] of since) {
+                if (!item || typeof item !== 'object') continue
+                sum.input += Number(item.inputTokens) || 0
+                sum.output += Number(item.outputTokens) || 0
+                sum.cacheRead += Number(item.cacheReadInputTokens) || 0
+                sum.cacheWrite += Number(item.cacheCreationInputTokens) || 0
+                sum.cost += Number(item.costUSD) || 0
+                if (!roundModel) roundModel = String(name)
+              }
+              roundUsage = { input: sum.input, output: sum.output, cacheRead: sum.cacheRead, cacheWrite: sum.cacheWrite }
+              roundCost = sum.cost
+            } else if (event.total_cost_usd != null) {
+              roundCost = Number(event.total_cost_usd)
+            }
+            // modelUsage 的键也是「这轮用过的模型」（可能多个，如主模型 + 子 agent）
+            if (!roundModel && event.modelUsage && typeof event.modelUsage === 'object') {
+              const names = Object.keys(event.modelUsage).filter(Boolean)
+              if (names.length) roundModel = names.join(', ')
+            }
             send({
               kind: 'result',
               ok: event.is_error !== true,
-              cost: event.total_cost_usd ?? null,
+              cost: roundCost,
+              sessionCost: event.total_cost_usd ?? null,
+              cumulative: since.length ? false : true,
               turns: event.num_turns ?? null,
-              usage: {
-                input: usage.input_tokens ?? null,
-                output: usage.output_tokens ?? null,
-                cacheRead: usage.cache_read_input_tokens ?? null,
-                cacheWrite: usage.cache_creation_input_tokens ?? null,
-                durationMs: event.duration_ms ?? null,
-              },
+              model: roundModel || null,
+              usage: roundUsage
+                ? { ...roundUsage, durationMs: event.duration_ms ?? null }
+                : {
+                  input: usage.input_tokens ?? null,
+                  output: usage.output_tokens ?? null,
+                  cacheRead: usage.cache_read_input_tokens ?? null,
+                  cacheWrite: usage.cache_creation_input_tokens ?? null,
+                  durationMs: event.duration_ms ?? null,
+                },
             })
             // ★ 本轮结果已出 = 这一轮结束：立刻收尾并通知前端，不再等子进程
             // 退出。以前 done 只在 child.on('close') 发，CLI 收尾期间界面一直

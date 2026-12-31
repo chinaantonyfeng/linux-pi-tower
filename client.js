@@ -2081,6 +2081,8 @@ function menuIcon(name) {
         thinking: m?.thinking ?? '', artifacts: m?.artifacts ?? [], diffs: m?.diffs ?? [],
         notices: m?.notices ?? [], approvals: m?.approvals ?? [],
         usage: m?.usage ?? null, cost: m?.cost ?? null, turns: m?.turns ?? null,
+        steps: m?.steps ?? null, model: m?.model ?? '', sessionCost: m?.sessionCost ?? null,
+        costCumulative: m?.costCumulative === true ? true : (m?.costCumulative === false ? false : null),
         startedAt: m?.startedAt ?? null, endedAt: m?.endedAt ?? null,
         deliveryError: m?.deliveryError ?? '', proactive: m?.proactive === true,
       })));
@@ -2262,6 +2264,10 @@ function menuIcon(name) {
             ...(message.usage ? { usage: message.usage } : {}),
             ...(message.cost != null ? { cost: message.cost } : {}),
             ...(message.turns != null ? { turns: message.turns } : {}),
+            ...(message.steps != null ? { steps: message.steps } : {}),
+            ...(message.model ? { model: message.model } : {}),
+            ...(message.sessionCost != null ? { sessionCost: message.sessionCost } : {}),
+            ...(message.costCumulative === true ? { costCumulative: true } : (message.costCumulative === false ? { costCumulative: false } : {})),
             ...(message.deliveryError ? { deliveryError: String(message.deliveryError).slice(0, 2000) } : {}),
             ...(message.proactive ? { proactive: true } : {}),
             ...(message.startedAt ? { startedAt: message.startedAt } : {}),
@@ -2323,6 +2329,10 @@ function menuIcon(name) {
             ...(message.usage ? { usage: message.usage } : {}),
             ...(message.cost != null ? { cost: message.cost } : {}),
             ...(message.turns != null ? { turns: message.turns } : {}),
+            ...(message.steps != null ? { steps: message.steps } : {}),
+            ...(message.model ? { model: message.model } : {}),
+            ...(message.sessionCost != null ? { sessionCost: message.sessionCost } : {}),
+            ...(message.costCumulative === true ? { costCumulative: true } : (message.costCumulative === false ? { costCumulative: false } : {})),
             ...(message.deliveryError ? { deliveryError: String(message.deliveryError).slice(0, 2000) } : {}),
             ...(message.proactive ? { proactive: true } : {}),
             ...(message.startedAt ? { startedAt: message.startedAt } : {}),
@@ -5203,12 +5213,14 @@ function menuIcon(name) {
           else if (event.kind === 'tool') patchTurn((message) => {
             const narration = String(message.text || '').trim();
             const nextTools = [...(message.tools || []), { name: event.name, detail: event.detail, args: event.args }];
-            if (!narration) return { ...message, tools: nextTools };
+            const steps = (Number(message.steps) || 0) + 1;
+            if (!narration) return { ...message, tools: nextTools, steps };
             return {
               ...message,
               text: '',
               thinking: ((message.thinking || '') + (message.thinking ? '\n\n' : '') + narration).slice(-8000),
               tools: nextTools,
+              steps,
             };
           });
           else if (event.kind === 'thinking') patchTurn((message) => ({
@@ -5236,6 +5248,10 @@ function menuIcon(name) {
           else if (event.kind === 'result') patchTurn((message) => ({
             ...message,
             cost: event.cost,
+            sessionCost: event.sessionCost ?? message.sessionCost,
+            // 服务端没带 cumulative（opencode 这种逐步骤成本）就当本轮增量
+            costCumulative: event.cumulative === undefined ? false : event.cumulative === true,
+            model: event.model || message.model,
             turns: event.turns ?? message.turns,
             usage: event.usage ?? message.usage,
           }));
@@ -5335,7 +5351,7 @@ function menuIcon(name) {
           if (message.thinking) lines.push('> 思考', ...String(message.thinking).split('\n').map((line) => `> ${line}`), '');
           lines.push(message.role === 'assistant' ? stripDeliveredTags(message.text || '', false) : (message.text || ''), '');
           if (message.error) lines.push(`> 错误：${message.error}`, '');
-          if (message.cost) lines.push(`成本 ≈ $${Number(message.cost).toFixed(4)}`, '');
+          if (message.cost) lines.push(isIncrementalCost(message) ? `本轮成本 ≈ $${Number(message.cost).toFixed(4)}` : `成本 ≈ $${Number(message.cost).toFixed(4)}（会话累计）`, '');
         }
         const blob = new Blob([lines.join('\n')], { type: 'text/markdown;charset=utf-8' });
         const url = URL.createObjectURL(blob);
@@ -5347,7 +5363,20 @@ function menuIcon(name) {
       };
 
       /** Total spend recorded in this conversation, if the CLI reported any. */
-      const totalCost = (list) => list.reduce((sum, message) => sum + (Number(message.cost) || 0), 0);
+      // ★ 2026-12-31：claude 的 cost 现在逐轮是「本轮增量」（costCumulative=false），可以相加；
+      //   旧数据里 cost 是整场会话累计（costCumulative=true 或旧版本没写这个字段），
+      //   直接相加会翻几倍 —— 逐条走：增量累加，累计快照直接覆盖总额。
+      const isIncrementalCost = (message) => Boolean(message) && message.costCumulative === false;
+      const totalCost = (list) => {
+        let total = 0;
+        for (const message of (list || [])) {
+          const value = Number(message?.cost);
+          if (!Number.isFinite(value) || value <= 0) continue;
+          if (isIncrementalCost(message)) total += value;
+          else total = value;
+        }
+        return total;
+      };
 
       const HELP_TEXT = [
         '/new      新建对话',
@@ -5388,13 +5417,16 @@ function menuIcon(name) {
             : '这个 CLI 还没回报成本（Codex 不提供逐轮成本）。';
         }
         if (name === 'model') {
+          // ★ 2026-12-31：这里以前只看 CLI 配置文件里的 models.current，和状态栏 / 选择器
+          //   对不上（本席位自己设的默认、或上一轮 CLI 自报的模型才是实际在用的）。
+          const effectiveModel = lastTurnModel || model || defaultModel || models.current || '';
           if (!arg) {
-            return `当前模型：${models.current || 'CLI 默认'}`
-              + (model ? `\n本次临时覆盖为：${model}` : '\n未覆盖（用 CLI 配置里的模型）');
+            return `当前模型：${effectiveModel || 'CLI 默认'}`
+              + (model ? `\n本次临时覆盖为：${model}` : (defaultModel ? `\n本席位默认：${defaultModel}` : '\n未覆盖（用 CLI 配置里的模型）'));
           }
           if (arg === 'default' || arg === 'clear') {
             store.set({ model: '' });
-            return `已清除临时覆盖，回到 ${models.current || 'CLI 默认'}。`;
+            return `已清除临时覆盖，回到 ${defaultModel || models.current || 'CLI 默认'}。`;
           }
           store.set({ model: arg });
           return `本次临时使用 ${arg}（不影响 CLI 配置）。`;
@@ -5890,12 +5922,23 @@ function menuIcon(name) {
 
       // Bottom status line, mirroring the host UI: turns/steps, speed, tokens
       // with the cache share, and the cost of the last run.
+      // ★ 2026-12-31 修：三个对不上的地方 ——
+      //   ① 「步」以前用 tools.length，而 tools 只留最近 24 条 ⇒ 永远显示 ≤24；
+      //      现在记独立的 steps 计数（旧数据退回 tools.length）。
+      //   ② 「$」以前直接取 lastRun.cost，而 claude 的 total_cost_usd 是整场会话累计
+      //      ⇒ 单轮气泡和底部显示的是会话总成本。服务端现在发每轮增量（cost），
+      //      旧数据（costCumulative）标注为「累计」。
+      //   ③ 模型以前只显示 CLI 配置里的默认模型（models.current），选了别的模型后
+      //      就对不上；本轮结果里带了 CLI 自报的实际模型（lastRun.model），优先显示它。
       const lastRun = [...messages].reverse().find((message) => message.role === 'assistant' && message.usage);
+      const lastTurnModel = [...messages].reverse().find((message) => message.role === 'assistant' && message.model)?.model || '';
       const statusBits = [];
       if (lastRun) {
         const usage = lastRun.usage;
         const assistantTurns = messages.filter((message) => message.role === 'assistant').length;
-        const steps = lastRun.tools ? lastRun.tools.length : 0;
+        const steps = Number.isFinite(Number(lastRun.steps)) && Number(lastRun.steps) > 0
+          ? Number(lastRun.steps)
+          : (lastRun.tools ? lastRun.tools.length : 0);
         statusBits.push(`${lastRun.turns ?? assistantTurns} 轮 · ${steps} 步`);
         const durationMs = usage.durationMs ?? (lastRun.startedAt && lastRun.endedAt ? lastRun.endedAt - lastRun.startedAt : null);
         if (durationMs && usage.output) statusBits.push(`${Math.round(usage.output / (durationMs / 1000))} tok/s`);
@@ -5904,9 +5947,9 @@ function menuIcon(name) {
           const cachePct = total ? Math.round(((usage.cacheRead ?? 0) / total) * 100) : 0;
           statusBits.push(`${(total / 1000).toFixed(total > 9999 ? 0 : 1)}k tok · 缓存 ${cachePct}%`);
         }
-        if (lastRun.cost) statusBits.push(`$${Number(lastRun.cost).toFixed(4)}`);
+        if (lastRun.cost) statusBits.push(isIncrementalCost(lastRun) ? `$${Number(lastRun.cost).toFixed(4)}` : `$${Number(lastRun.cost).toFixed(4)} 累计`);
       }
-      statusBits.push(models.current || 'CLI 默认');
+      statusBits.push(lastTurnModel || model || defaultModel || models.current || 'CLI 默认');
       // A parked approval means the CLI is literally waiting for a click: say it
       // where the user is already looking (the composer), not only in the bubble.
       const pendingApproval = messages.reduce(
@@ -6366,7 +6409,9 @@ function menuIcon(name) {
         })),
         // Cost is metadata, not the answer: keep it outside the bubble.
         message.cost
-          ? h('div', { className: 'ap-foot' }, `成本 ≈ $${Number(message.cost).toFixed(4)}`)
+          ? h('div', { className: 'ap-foot' }, isIncrementalCost(message)
+            ? `本轮成本 ≈ $${Number(message.cost).toFixed(4)}`
+            : `成本 ≈ $${Number(message.cost).toFixed(4)}（会话累计）`)
           : null,
         message.role === 'assistant' && message.done
           ? h('div', { className: 'ap-turn-actions' },
@@ -6534,14 +6579,15 @@ function menuIcon(name) {
         h('span', { className: 'ap-thread-bar' }),
         h('span', { className: 'ap-thread-title' }, thread.title || '未命名')))),
       h('div', { className: 'ap-rail-row' }, h('span', { className: 'ap-rail-key' }, '模型'),
-        h('span', { className: 'ap-rail-val', title: models.current || '' },
-          (models.current || 'CLI 默认') + (modelHint(models.current) ? ` · ${modelHint(models.current)}` : ''))),
+        h('span', { className: 'ap-rail-val', title: lastTurnModel || model || defaultModel || models.current || '' },
+          (lastTurnModel || model || defaultModel || models.current || 'CLI 默认')
+          + (modelHint(lastTurnModel || model || defaultModel || models.current) ? ` · ${modelHint(lastTurnModel || model || defaultModel || models.current)}` : ''))),
       h('div', { className: 'ap-rail-row' }, h('span', { className: 'ap-rail-key' }, '权限'),
         h('span', { className: 'ap-rail-val' },
           (permissionOptions.find((option) => option.value === (permission || '')) || permissionOptions[0]).label)),
       h('div', { className: 'ap-rail-row' }, h('span', { className: 'ap-rail-key' }, '会话 id'),
         h('span', { className: 'ap-rail-val', title: sessionId || '' }, sessionId || '未建立')),
-      h('div', { className: 'ap-rail-row' }, h('span', { className: 'ap-rail-key' }, '本轮成本'),
+      h('div', { className: 'ap-rail-row' }, h('span', { className: 'ap-rail-key' }, '会话成本'),
         h('span', { className: 'ap-rail-val' }, `$${totalCost(messages).toFixed(4)}`)),
       h('div', { className: 'ap-rail-title', style: { marginTop: 4 } },
         `改动文件 ${messages.reduce((sum, message) => sum + (message.diffs?.length ?? 0), 0)}`),

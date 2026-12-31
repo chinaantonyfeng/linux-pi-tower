@@ -156,6 +156,10 @@ function sanitizeMessage(raw, cli, threadKey, index, imageBudget) {
   if (raw.usage && typeof raw.usage === 'object') stored.usage = raw.usage
   if (raw.cost != null) stored.cost = raw.cost
   if (raw.turns != null) stored.turns = raw.turns
+  if (raw.steps != null) stored.steps = Number(raw.steps) || 0
+  if (typeof raw.model === 'string' && raw.model) stored.model = raw.model.slice(0, 120)
+  if (raw.sessionCost != null) stored.sessionCost = raw.sessionCost
+  if (raw.costCumulative === true || raw.costCumulative === false) stored.costCumulative = raw.costCumulative === true
   if (typeof raw.deliveryError === 'string' && raw.deliveryError) stored.deliveryError = raw.deliveryError.slice(0, 2000)
   if (raw.proactive === true) stored.proactive = true
   if (raw.startedAt) stored.startedAt = raw.startedAt
@@ -227,6 +231,11 @@ function mergeMessage(existing, incoming) {
   if (incoming.usage || existing.usage) merged.usage = incoming.usage || existing.usage
   if (incoming.cost != null || existing.cost != null) merged.cost = incoming.cost ?? existing.cost
   if (incoming.turns != null || existing.turns != null) merged.turns = incoming.turns ?? existing.turns
+  if (incoming.steps != null || existing.steps != null) merged.steps = incoming.steps ?? existing.steps
+  if (incoming.model || existing.model) merged.model = incoming.model || existing.model
+  if (incoming.sessionCost != null || existing.sessionCost != null) merged.sessionCost = incoming.sessionCost ?? existing.sessionCost
+  if (incoming.costCumulative === true || incoming.costCumulative === false) merged.costCumulative = incoming.costCumulative === true
+  else if (existing.costCumulative === true || existing.costCumulative === false) merged.costCumulative = existing.costCumulative === true
   if (incoming.startedAt || existing.startedAt) merged.startedAt = existing.startedAt || incoming.startedAt
   if (incoming.endedAt || existing.endedAt) merged.endedAt = incoming.endedAt || existing.endedAt
   if (incoming.proactive === true || existing.proactive === true) merged.proactive = true
@@ -377,7 +386,7 @@ export function createDesktopStateStore({ filePath, log = () => {} } = {}) {
       const found = findSeatThread(cli, threadKey)
       const message = found?.thread?.messages?.find((item) => item.id === id)
       if (!message) return null
-      for (const field of ['text', 'error', 'done', 'tools', 'usage', 'endedAt', 'startedAt', 'deliveryError', 'thinking', 'artifacts', 'diffs', 'notices', 'approvals', 'cost', 'turns', 'proactive']) {
+      for (const field of ['text', 'error', 'done', 'tools', 'usage', 'endedAt', 'startedAt', 'deliveryError', 'thinking', 'artifacts', 'diffs', 'notices', 'approvals', 'cost', 'turns', 'steps', 'model', 'sessionCost', 'costCumulative', 'proactive']) {
         if (patch[field] !== undefined) message[field] = patch[field]
       }
       found.thread.updatedAt = Date.now()
