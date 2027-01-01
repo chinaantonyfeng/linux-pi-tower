@@ -11,6 +11,9 @@
  *        - 授权只能在内网完成（isLanCall：本机 127.0.0.1 或局域网私有 IP）：内网打开 /devices 点批准、
  *          侧栏「设备授权」面板批准，或内网跑 `standalone/device-admin.mjs approve <申请码>`。
  *          公网（经反代、X-Forwarded-For 是公网 IP）的请求一律不能批准；
+ *        - ★ 2027-01-02 统帅：**内网首次登录自动授权** —— 第一次安装后 NAS 上往往没有浏览器，
+ *          只能从局域网（或本机）打开；在 /login 输对访问口令，这台设备就直接进白名单，
+ *          不用先申请码再批准。外网依旧必须先由内网批准；
  *        - 批准后设备进白名单（data/ai-panel-devices.json，0600），登录必须同时带
  *          口令 + 设备密钥，缺一不可；白名单里没有的设备，口令对了也返回 403 未授权；
  *        - 会话 cookie 的签名掺入该设备的密钥哈希：吊销设备 → 它手里的 cookie 立刻失效。
@@ -547,7 +550,7 @@ button.small{width:auto;height:32px;margin-top:0;padding:0 12px;font-size:12px;b
     }).then(function (r) { return r.json().catch(function () { return { ok: false, error: 'HTTP ' + r.status }; }); });
   }
   var dev = getDevice();
-  var state = { step: 'loading', code: '', name: dev.name || '', expiresAt: 0, busy: false };
+  var state = { step: 'loading', code: '', name: dev.name || '', expiresAt: 0, busy: false, lan: false };
   function showMsg(text) { MSG.innerHTML = text ? '<div class="msg">' + esc(text) + '</div>' : ''; }
   function setSteps(n) {
     var kids = STEPS.children;
@@ -560,6 +563,33 @@ button.small{width:auto;height:32px;margin-top:0;padding:0 12px;font-size:12px;b
     if (state.step === 'loading') { setSteps(1); STEP.innerHTML = '<p class="sub">正在检查这台设备的授权状态…</p>'; return; }
     if (state.step === 'request') {
       setSteps(2);
+      if (state.lan) {
+        // 内网（本机 / 局域网）：第一次安装后 NAS 上往往没有浏览器，只能在局域网打开。
+        // 直接输对访问口令就把这台设备自动授权（2027-01-02 统帅），不必先申请码再批准。
+        STEP.innerHTML = '<h2>登录这台设备</h2>' +
+          '<p class="sub">这台设备还没授权。你现在在<strong>内网</strong>（本机或局域网）—— 输入访问 Token 即可自动授权这台设备。</p>' +
+          '<label for="pw">访问 Token</label>' +
+          '<input id="pw" name="password" type="password" required autofocus placeholder="例如 A7K2-9M4Q-XR3P">' +
+          '<button id="go" type="submit">进入派塔台</button>' +
+          '<button id="req" type="button" class="ghost" style="margin-top:8px">申请授权（由内网的人批准）</button>' +
+          '<p class="hint">Token 在服务器首次启动时生成，保存在 <code>data/ai-panel-auth.json</code>；也可用环境变量 <code>PI_TOWER_PASSWORD</code> 固定。连续输错 5 次锁 10 分钟。</p>';
+        bindSubmit();
+        document.getElementById('req').onclick = function () {
+          var btn = this; btn.disabled = true; btn.textContent = '正在提交…';
+          post('device/request', { deviceId: dev.id, deviceSecret: dev.secret, name: dev.name })
+            .then(function (d) {
+              if (d && d.ok && d.approved) { state.step = 'login'; render(); return; }
+              if (d && d.ok && d.code) { state.step = 'pending'; state.code = d.code; render(); return; }
+              btn.disabled = false; btn.textContent = '申请授权（由内网的人批准）';
+              showMsg((d && d.error) || '申请失败');
+            })
+            .catch(function (err) {
+              btn.disabled = false; btn.textContent = '申请授权（由内网的人批准）';
+              showMsg('连不上服务：' + (err && err.message ? err.message : err));
+            });
+        };
+        return;
+      }
       STEP.innerHTML = '<h2>授权这台设备</h2>' +
         '<p class="sub">这台设备还没被授权。点下面「申请授权」拿到授权码，把授权码发给内网的人（或在内网打开 <code>/devices</code>）批准。</p>' +
         '<button id="req" type="button">申请授权</button>' +
@@ -617,7 +647,7 @@ button.small{width:auto;height:32px;margin-top:0;padding:0 12px;font-size:12px;b
       var v = (pw.value || '').trim();
       if (!v) { showMsg('请输入访问 Token'); return; }
       btn.disabled = true; btn.textContent = '正在核对…';
-      post('login', { password: v, deviceId: dev.id, deviceSecret: dev.secret })
+      post('login', { password: v, deviceId: dev.id, deviceSecret: dev.secret, name: dev.name })
         .then(function (d) {
           if (d && d.ok) { location.replace(NEXT); return; }
           btn.disabled = false; btn.textContent = '进入派塔台';
@@ -635,6 +665,7 @@ button.small{width:auto;height:32px;margin-top:0;padding:0 12px;font-size:12px;b
   function poll() {
     post('device/status', { deviceId: dev.id, deviceSecret: dev.secret })
       .then(function (d) {
+        if (d && typeof d.lan === 'boolean') state.lan = d.lan;
         if (d && d.approved) { state.step = 'login'; render(); return; }
         if (d && d.pending) { state.code = d.code || state.code; state.step = 'pending'; render(); return; }
         state.step = 'request'; render();
@@ -654,6 +685,7 @@ button.small{width:auto;height:32px;margin-top:0;padding:0 12px;font-size:12px;b
 
   post('device/status', { deviceId: dev.id, deviceSecret: dev.secret })
     .then(function (d) {
+      if (d && typeof d.lan === 'boolean') state.lan = d.lan;
       if (d && d.approved) { state.step = 'login'; render(); return; }
       if (d && d.pending) { state.code = d.code || ''; state.step = 'pending'; render(); return; }
       state.step = 'request'; render();
@@ -904,20 +936,21 @@ button.small{width:auto;height:32px;margin-top:0;padding:0 12px;font-size:12px;b
         const input = validDeviceInput(body || {})
         if (!input) { sendJson(res, 400, { ok: false, error: '设备参数不合法' }); return }
         dropExpiredPending()
+        const lan = isLanCall(req)
         const device = findDevice(input.deviceId)
         if (device && device.keyHash === input.keyHash) {
-          sendJson(res, 200, { ok: true, approved: true, name: device.name || '' })
+          sendJson(res, 200, { ok: true, approved: true, name: device.name || '', lan })
           return
         }
         const item = findPending(input.deviceId)
         if (item && item.keyHash === input.keyHash) {
           sendJson(res, 200, {
-            ok: true, approved: false, pending: true, code: item.code, name: item.name || '',
+            ok: true, approved: false, pending: true, code: item.code, name: item.name || '', lan,
             expiresInSec: Math.max(0, Math.round((item.expiresAt - Date.now()) / 1000)),
           })
           return
         }
-        sendJson(res, 200, { ok: true, approved: false, pending: false })
+        sendJson(res, 200, { ok: true, approved: false, pending: false, lan })
       })()
       return true
     }
@@ -1024,10 +1057,13 @@ button.small{width:auto;height:32px;margin-top:0;padding:0 12px;font-size:12px;b
         }
         const given = String(body.password ?? '').trim()
         const input = validDeviceInput(body)
-        // 先验设备：没授权的设备，口令对了也进不来
+        const lan = isLanCall(req)
+        // 先验设备：没授权的设备，口令对了也进不来 —— 但「内网」例外（2027-01-02 统帅：
+        // 第一次安装后 NAS 上没有浏览器，只能局域网/本机访问；内网输对访问口令就把这台
+        // 设备自动加入白名单，之后它就能凭口令登录）。外网依旧必须先由内网批准。
         const device = input ? findDevice(input.deviceId) : null
         const deviceOk = Boolean(device && input && device.keyHash === input.keyHash)
-        if (!deviceOk) {
+        if (!deviceOk && !lan) {
           if (enabled) noteFail(req)
           sendJson(res, 403, {
             ok: false, needDeviceApproval: true,
@@ -1041,11 +1077,37 @@ button.small{width:auto;height:32px;margin-top:0;padding:0 12px;font-size:12px;b
           return
         }
         clearFails(req)
-        device.lastSeenAt = Date.now()
-        device.lastIp = remoteAddr(req).replace(/^::ffff:/, '')
+        let active = device
+        if (!deviceOk) {
+          // 内网首次登录：口令已验过 → 自动授权这台设备
+          if (!input) { sendJson(res, 400, { ok: false, error: '设备参数不合法' }); return }
+          if (device && device.keyHash !== input.keyHash) { sendJson(res, 409, { ok: false, error: '设备 id 冲突' }); return }
+          const ua = String(req.headers?.['user-agent'] || '').slice(0, 200)
+          const ip = remoteAddr(req).replace(/^::ffff:/, '')
+          const name = String(body.name || '').trim().slice(0, 40) || guessDeviceName(ua)
+          const item = {
+            id: input.deviceId,
+            keyHash: input.keyHash,
+            name,
+            ua,
+            ip,
+            createdAt: Date.now(),
+            approvedAt: Date.now(),
+            lastSeenAt: Date.now(),
+            lastIp: ip,
+          }
+          devices = devices.filter((d) => d.id !== item.id)
+          devices.push(item)
+          pending = pending.filter((d) => d.id !== item.id)
+          active = item
+          log(`[auth] 内网首次登录，自动授权设备：${name}（${ip || '—'}）`)
+        } else {
+          active.lastSeenAt = Date.now()
+          active.lastIp = remoteAddr(req).replace(/^::ffff:/, '')
+        }
         saveDevices()
-        const cookie = sign(0, device.id, device.keyHash)
-        sendJson(res, 200, { ok: true }, { 'set-cookie': cookieHeader(req, cookie, COOKIE_MAX_AGE_SEC) })
+        const cookie = sign(0, active.id, active.keyHash)
+        sendJson(res, 200, { ok: true, autoApproved: !deviceOk }, { 'set-cookie': cookieHeader(req, cookie, COOKIE_MAX_AGE_SEC) })
       })()
       return true
     }
