@@ -1,7 +1,7 @@
 ---
 name: pi-tower
-description: "Use when 用户要安装、配置、自检或对接 Linux PI TOWER（派塔台）里的 CLI 席位 —— Claude Code / Codex / Pi / OpenCode / Kimi Code / MiniMax Code 六个 agent（Linux / 飞牛 fnOS 版）。含：从零装机（装 CLI、配模型枢纽、验证 --version 与真实对话）、自动发现原理、让 AI 帮装并对接、常见报错怎么修。"
-version: "1.1.0"
+description: "Use when 用户要安装、配置、自检或对接 Linux PI TOWER（派塔台）里的 CLI 席位 —— Claude Code / Codex / Pi / OpenCode / Kimi Code / MiniMax Code 六个 agent（Linux / 飞牛 fnOS 版）。含：从零装机（起服务、装 CLI、配模型枢纽、访问口令与设备授权、手机 PWA）、自动发现原理、让 AI 帮装并对接、常见报错怎么修。"
+version: "1.2.0"
 ---
 
 # Linux PI TOWER（派塔台 · Linux 版）· 装机与 CLI 对接手册
@@ -24,6 +24,22 @@ version: "1.1.0"
 | 3 | 一句同意 | 允许你代跑安装命令、允许你写配置文件 |
 
 要代理才能连的服务：让用户自己配好代理（面板不代配）。
+
+## 第 0 步：起派塔台 + 第一次怎么进（v1.7.x）
+
+面板是独立服务：`npm i` 装依赖（`node-pty` 是原生模块）→ `node standalone/server.mjs`（默认 `http://127.0.0.1:3111`）。模型枢纽可选：`bin/apihub -addr 127.0.0.1:3115 -db ./data/hub.db -key ./data/hub.key`（默认反代到 `127.0.0.1:3115`）。
+
+**访问口令（v1.7.0）**：首次启动打印 `[auth] 已生成访问口令…`，同一份存 `<数据目录>/ai-panel-auth.json` 的 `password`（0600）。非本机访问先到 `/login` 输它；`127.0.0.1` / `localhost` 本机免登录。环境变量：`PI_TOWER_PASSWORD` 固定口令、`PI_TOWER_AUTH=off` 关闭鉴权（排障用）、`PI_TOWER_PORT` / `PI_TOWER_DATA` / `PI_TOWER_CWD` / `PI_TOWER_EXTRA_ARTIFACT_ROOTS` / `APIHUB_UPSTREAM`。
+
+**设备授权（v1.7.3+）**：登录 = 口令 + 设备密钥（localStorage 里的随机密钥）双因子。新设备在 `/login` 点「申请授权」拿 8 位授权码 → **只能在内网批准**（本机 `127.0.0.1` 或局域网 IP；侧栏「设备授权」面板、内网打开 `/devices`，或 `node standalone/device-admin.mjs approve <授权码>`）。外网（公网 IP 经反代，带 `X-Forwarded-For`）永远不能自动授权、不能批准/吊销，打开授权页只显示一句「设备授权只能在内网（或本机）操作，外网访问此页不能授权」。
+
+**第一次装好怎么进（重要）**：NAS 上通常没有浏览器，第一次只能从**局域网**（或本机）打开。在局域网 `/login` 输对访问口令 → **自动把当前设备加入白名单**（v1.7.9，不用先申请码再批准）。不方便开局域网时：先接好一个席位的飞书 IM，让那个席位跑 `device-admin.mjs approve <申请码>`；或 SSH 到 NAS 用命令行批准。
+
+`device-admin.mjs`（走本机 127.0.0.1:3111，改运行中状态不用重启；端口用 `PI_TOWER_PORT` 或 `--port`）：`pending` 看待批准 · `list` 看已授权 · `approve <码>` · `reject <码>` · `revoke <设备id>`（立刻失效）。
+
+**授权后长期有效（v1.7.6）**：会话 cookie 永不过期、每次使用自动续期；只有「吊销设备」或「改访问口令」才失效。升级后旧 cookie 会失效，局域网/外网设备要重新授权一次（本机不受影响）。
+
+**手机 / 平板 PWA（v1.7.6）**：带 `manifest.webmanifest` + `sw.js` + 图标，≤850px 走窄屏布局（含 iPad 竖屏）。安卓 Chrome「安装应用」、华为鸿蒙浏览器「添加到桌面」、iPad Safari「添加到主屏幕」—— 标准 PWA 安装要 **HTTPS**（反代上证书）；`http://内网IP:3111` 只能加桌面快捷方式（还带地址栏）。授权按浏览器存储分开：iOS 主屏图标与 Safari 各要授权一次。
 
 ## 六家里每家「怎么算接好」
 
@@ -83,7 +99,7 @@ Linux / 飞牛 注意事项：
   已有安装根目录（会误删其它全局包 —— 历史踩坑）。
 - 装完 `~/.local/bin` 若不在用户 shell PATH 里，建议让用户把它加进 `~/.bashrc`；
   但**面板不需要**（搜索路径里已含 `~/.local/bin`），不重启也能发现。
-- Pi 的独立 launcher 形态（本机 20 号）：`~/.local/bin/pi` 是 bash 脚本，exec
+- Pi 的独立 launcher 形态：`~/.local/bin/pi` 是 bash 脚本，exec
   `~/.local/pi-runtime/node` 跑 `~/.local/pi-global/lib/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js`。
   如果在 `~/.local/bin/pi` 旁边找不到同目录 `node_modules/.../cli.js`，派塔台会直接把 launcher 本身当入口。
 - mcode 装完是 `~/.local/bin/mcode`（npm 生成的 shim 或裸脚本）：面板会解析出真正的 `cli.js`，
@@ -160,6 +176,11 @@ curl -X POST http://127.0.0.1:3111/dsh-ai-panel/cli-setup \
 | pi 起不来 / 找不到入口 | 检查 `~/.local/bin/pi` launcher 或装 `@earendil-works/pi-coding-agent` |
 | 终端页签空白 | 面板对非 win32 用 `process.execPath` 跑 node；确认二进制可执行 |
 | 工作目录不对 | `cli-setup` 的 `cwds` 写入 |
+| 打开面板被跳到 `/login` | 正常：非本机要访问口令（首次启动打印，或看 `<数据目录>/ai-panel-auth.json` 的 `password`）；本机 `127.0.0.1` 免登录 |
+| `/login` 说「这台设备还没有授权」 | 新设备先点「申请授权」拿授权码 → 在内网批准（侧栏「设备授权」/ 内网 `/devices` / `device-admin.mjs approve <码>`）；内网直接输对访问口令会自动授权（v1.7.9） |
+| 设备授权页只显示一句话、没有名单 | 正常：外网（公网 IP）不能看名单也不能批准/吊销；回内网操作 |
+| 忘了访问口令 | 看 `<数据目录>/ai-panel-auth.json` 的 `password`；或用 `PI_TOWER_PASSWORD` 重启固定 |
+| 手机装不了 PWA / 没有「安装应用」 | 站点不是 HTTPS（Chrome 只在安全上下文允许安装）；反代上证书。`http://内网IP` 只能加快捷方式 |
 | 飞书/自动任务不工作 | 自动任务走 `/dsh-ai-panel/bots`；飞书只开放六个席位 |
 
 ## 边界（别越线）

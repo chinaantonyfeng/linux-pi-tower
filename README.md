@@ -158,7 +158,7 @@ sudo systemctl enable --now pi-tower
 
 | 文件 | 内容 |
 |---|---|
-| `SKILL.md` | 总手册：用户要提供什么、六家怎么算接好、装 CLI、配模型枢纽、路径对不上时怎么改、验证、常见问题、边界 |
+| `SKILL.md` | 总手册：用户要提供什么、起派塔台与第一次怎么进（访问口令 / 设备授权 / 手机 PWA）、六家怎么算接好、装 CLI、配模型枢纽、路径对不上时怎么改、验证、常见问题、边界 |
 | `references/claude.md` | Claude Code 对接（`settings.json` 的 env 块） |
 | `references/codex.md` | Codex 对接（`config.toml` 的 model_provider） |
 | `references/pi.md` | Pi 对接（`models.json` + `settings.json`） |
