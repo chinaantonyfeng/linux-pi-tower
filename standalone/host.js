@@ -49,16 +49,25 @@
   // 手机地址栏/软键盘会改变可视视口（visualViewport），100dvh 不一定跟得上：
   // 把真实可视高度写进 CSS 变量 --pt-app-height，壳与面板高度都用它，避免键盘顶起
   // 后底部留出半屏黑块。
+  // ★ 2027-01-01（bug：iPhone 点输入框后全是黑屏、打的字看不见）：
+  //   iOS 软键盘弹出时不只是「高度变小」，还会把可视视口往下滚（vv.offsetTop > 0，
+  //   布局视口不动）。只改高度不改顶部偏移 ⇒ 壳还贴在布局视口顶部，可视区看到的是壳下面
+  //   的空区（黑屏），输入框被滚到可视区上方（打的字看不到）。所以顶部偏移也要跟：
+  //   写 --pt-app-top，.pt-shell 用 position:fixed; top:var(--pt-app-top)。
   (function installViewportFix() {
     var vv = window.visualViewport;
     function apply() {
       var h = vv ? vv.height : window.innerHeight;
       if (!h || h < 200) return;
+      var top = vv && typeof vv.offsetTop === 'number' ? Math.max(0, Math.round(vv.offsetTop)) : 0;
       document.documentElement.style.setProperty('--pt-app-height', Math.round(h) + 'px');
+      document.documentElement.style.setProperty('--pt-app-top', top + 'px');
     }
     apply();
     if (vv) { vv.addEventListener('resize', apply); vv.addEventListener('scroll', apply); }
     window.addEventListener('resize', apply);
+    // 键盘收起后 iOS 有时还留着旧的 offsetTop：失焦/再次 focus 时再校一次
+    document.addEventListener('focusout', function () { setTimeout(apply, 60); });
     window.addEventListener('orientationchange', function () { setTimeout(apply, 250); });
   })();
 

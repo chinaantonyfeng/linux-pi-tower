@@ -24,7 +24,7 @@ import os from 'node:os'
 import path from 'node:path'
 import zlib from 'node:zlib'
 import { AGENTS, probe as probeAgents, resolveShim, effectiveCwd } from './discover.js'
-import { registerArtifactRoutes, classifyArtifact, isDeniedName, isDeniedSegment, isNoiseArtifactDir, isNoiseArtifactFile } from './artifacts.js'
+import { registerArtifactRoutes, resolveArtifact, classifyArtifact, isDeniedName, isDeniedSegment, isNoiseArtifactDir, isNoiseArtifactFile } from './artifacts.js'
 import { createFeishuIm, FEISHU_SEATS } from './feishu-im.js'
 import { createDesktopStateStore, DESKTOP_SEATS } from './desktop-state.js'
 import { createUpdateChecker, probeInstalledVersions } from './updates.js'
@@ -3640,7 +3640,7 @@ export function apply(ctx, rawConfig = {}) {
             }
             child.turnSettled = true
             try {
-              const made = collectTurnArtifacts(cwd, startedAt, 10, [...touchedFiles])
+              const made = readableArtifacts(collectTurnArtifacts(cwd, startedAt, 10, [...touchedFiles]))
               if (made.length) send({ kind: 'artifacts', items: made })
             } catch { /* best effort: never fail the turn for this */ }
             stat.lastAt = Date.now()
@@ -3800,7 +3800,7 @@ export function apply(ctx, rawConfig = {}) {
         // 本轮产物（2026-12-16）：「交付物点开就能看」——这一轮在 agent 工作目录里新写/改过的文件
         // 自动作为卡片发给客户端（不必等 agent 在回答里写出绝对路径）。
         try {
-          const made = collectTurnArtifacts(cwd, startedAt, 10, [...touchedFiles])
+          const made = readableArtifacts(collectTurnArtifacts(cwd, startedAt, 10, [...touchedFiles]))
           if (made.length) send({ kind: 'artifacts', items: made })
         } catch { /* best effort: never fail the turn for this */ }
         stat.lastAt = Date.now()
@@ -5272,25 +5272,39 @@ const TERM_GEOM = { value: null, recent: [] }
   }), 'ai-panel: pty close')
 
   // 交付产物（只读）：/dsh-ai-panel/file、/dsh-ai-panel/artifacts、/dsh-ai-panel/open。
-  // 允许的根 = 各家的工作目录；没配工作目录时的兜底若是整个用户主目录则不放行
+  // 允许的根 = 各家的工作目录 + extraArtifactRoots；没配工作目录时的兜底若是整个用户主目录则不放行
   // （那会把范围放到最大），其余由 artifacts.js 自己按白名单与敏感名再筛一遍。
-  registerArtifactRoutes(ctx, {
-    getRoots: () => {
-      const home = path.resolve(os.homedir())
-      const roots = new Set()
-      for (const agent of AGENTS) {
-        const root = resolveCwd(config, agent.cli)
-        if (root && path.resolve(root) !== home) roots.add(root)
-      }
-      for (const extra of Array.isArray(config.extraArtifactRoots) ? config.extraArtifactRoots : []) {
-        const abs = String(extra ?? '').trim()
-        if (!abs || !path.isAbsolute(abs)) continue
-        const resolved = path.resolve(abs)
-        if (resolved !== home && fs.existsSync(resolved)) roots.add(resolved)
-      }
-      return [...roots]
-    },
-  })
+  const artifactRootsOf = (cfg) => {
+    const home = path.resolve(os.homedir())
+    const roots = new Set()
+    for (const agent of AGENTS) {
+      const root = resolveCwd(cfg, agent.cli)
+      if (root && path.resolve(root) !== home) roots.add(path.resolve(root))
+    }
+    for (const extra of Array.isArray(cfg.extraArtifactRoots) ? cfg.extraArtifactRoots : []) {
+      const abs = String(extra ?? '').trim()
+      if (!abs || !path.isAbsolute(abs)) continue
+      const resolved = path.resolve(abs)
+      if (resolved !== home && fs.existsSync(resolved)) roots.add(resolved)
+    }
+    return [...roots]
+  }
+  registerArtifactRoutes(ctx, { getRoots: () => artifactRootsOf(config) })
+  // 本轮产物卡片点开 403（不在产物允许根里）时，前端以前一律画成红字「文件已不在了（被移走或删除）」。
+  // 这里发送前先按「产物接口真的读得到」过滤一遍：读不到的不发卡片（不放宽安全边界）；
+  // 需要放行的目录写进配置的 extraArtifactRoots。文件真被删（404）的校验仍由前端的 showMissing 负责。
+  const readableArtifacts = (made) => {
+    const roots = artifactRootsOf(config)
+    const out = []
+    for (const item of Array.isArray(made) ? made : []) {
+      try {
+        resolveArtifact(item.path, roots)   // 与 /dsh-ai-panel/file 同一个闸门
+        if (!classifyArtifact(item.path)) continue   // 扩展名不在白名单（如 .jsonl）→ file 路由回 415
+        out.push(item)
+      } catch { /* 读不到（越界/敏感/已删）：不发卡片，前端就不会出 403 红字 */ }
+    }
+    return out
+  }
 
   log(`ready: ${config.claudePath} / ${config.codexPath}`)
 }

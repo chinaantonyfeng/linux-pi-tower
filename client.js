@@ -3875,20 +3875,22 @@ function menuIcon(name) {
           h('span', { className: 'ap-mp-msg' }, msg || note || (defaultModel ? `默认：${defaultModel}${defaultThinking ? ` · 思考 ${defaultThinking}` : ''}` : '还没有设过默认')))));
     }
 
-    /** HEAD 探一下：面板读得到的才出卡片（不在工作目录 / 不是白名单类型 ⇒ 静默不显示）。 */
+    /** HEAD 探一下：面板读得到的才出卡片（不在工作目录 / 不是白名单类型 ⇒ 静默不显示）。
+     *  ★ 2027-01-01：把「403 无权读（不在允许的工作区）」与「404 文件真没了」分开记 ——
+     *    以前一律 ok:false，403 也被画成红字「被移走或删除」，误报。 */
     function useArtifactProbe(filePath) {
-      const [probe, setProbe] = React.useState({ ok: null, size: 0 });
+      const [probe, setProbe] = React.useState({ ok: null, size: 0, status: 0 });
       React.useEffect(() => {
         let alive = true;
-        setProbe({ ok: null, size: 0 });
+        setProbe({ ok: null, size: 0, status: 0 });
         fetch(artifactUrl(filePath), { method: 'HEAD' })
           .then((response) => {
             if (!alive) return;
             setProbe(response.ok
-              ? { ok: true, size: Number(response.headers.get('content-length') || 0) }
-              : { ok: false, size: 0 });
+              ? { ok: true, size: Number(response.headers.get('content-length') || 0), status: response.status }
+              : { ok: false, size: 0, status: response.status || 0 });
           })
-          .catch(() => { if (alive) setProbe({ ok: false, size: 0 }); });
+          .catch(() => { if (alive) setProbe({ ok: false, size: 0, status: 0 }); });
         return () => { alive = false; };
       }, [filePath]);
       return probe;
@@ -3919,13 +3921,28 @@ function menuIcon(name) {
       if (probe.ok === false) {
         // 2026-12-17：本轮产物的文件被移走/删掉时，卡片不再无声消失（用户会以为「没持久保存」）——
         // 留一张灰卡说明；其它地方（正文里顺带提到的路径）照旧静默隐藏，免得多出噪音。
+        // ★ 2027-01-01：403 表示「面板没权限读」（不在允许的工作区），不是文件没了 —— 分开说，
+        //   否则文件还在却红字报「被移走或删除」。这类卡片只在「本轮产物」区出现且不标红。
         if (!showMissing) return null;
+        if (probe.status === 404) {
+          return h('div', { className: 'ap-art ap-art-missing' },
+            h('div', { className: 'ap-art-head' },
+              artifactGlyph(kind, filePath),
+              h('span', { className: 'ap-art-info' },
+                h('span', { className: 'ap-art-name', title: filePath }, name),
+                h('span', { className: 'ap-art-desc ap-art-desc-missing' }, '文件已不在了（被移走或删除）'))));
+        }
+        // 403 = 不在面板可读的工作区（文件可能还在）；其它状态 = 面板读不到它。
+        // 以前这两种也被画成「被移走或删除」，误报红字。
+        const why = probe.status === 403
+          ? '不在面板可读的工作区里（文件还在，只是这里点不开）'
+          : (probe.status ? `面板读不到这个文件（HTTP ${probe.status}）` : '暂时读不到这个文件');
         return h('div', { className: 'ap-art ap-art-missing' },
           h('div', { className: 'ap-art-head' },
             artifactGlyph(kind, filePath),
             h('span', { className: 'ap-art-info' },
               h('span', { className: 'ap-art-name', title: filePath }, name),
-              h('span', { className: 'ap-art-desc ap-art-desc-missing' }, '文件已不在了（被移走或删除）'))));
+              h('span', { className: 'ap-art-desc' }, why))));
       }
       const openWithSystem = () => {
         setError('');
@@ -5589,7 +5606,10 @@ function menuIcon(name) {
       };
 
       // The panel exists to receive a task: focus the box the moment it opens.
+      // ★ 2027-01-01：手机上不在加载时自动聚焦 —— 一进页面就弹软键盘会立刻触发
+      //   iOS 可视视口滚移（以前直接黑屏），用户还没看内容就被键盘挡住。
       React.useEffect(() => {
+        if (isMobileUi()) return;
         if (inputRef.current) inputRef.current.focus();
       }, []);
 

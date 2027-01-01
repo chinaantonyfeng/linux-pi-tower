@@ -11,6 +11,7 @@
 //   PI_TOWER_CWD      默认工作目录（默认当前目录）
 //   HUB_ADMIN_TOKEN_FILE  模型枢纽管理令牌文件（默认 <数据目录>/hub.tok）
 //   PI_TOWER_DATA     派塔台数据目录（默认 <项目目录>/data）
+//   PI_TOWER_EXTRA_ARTIFACT_ROOTS  产物接口额外允许只读的根目录（冒号分隔的绝对路径）
 import http from 'node:http'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -46,6 +47,9 @@ const ctx = {
 const HOME_DIR = process.env.PI_TOWER_CWD || process.cwd()
 const DATA_DIR = process.env.PI_TOWER_DATA || path.join(ROOT, 'data')
 const HUB_ADMIN_TOKEN_FILE = process.env.HUB_ADMIN_TOKEN_FILE || path.join(DATA_DIR, 'hub.tok')
+// 各席位工作目录之外、但交付物会落盘的地方（如各自的私有工作区）写在这里，产物接口才读得到
+const EXTRA_ARTIFACT_ROOTS = String(process.env.PI_TOWER_EXTRA_ARTIFACT_ROOTS || '')
+  .split(path.delimiter).map((dir) => dir.trim()).filter(Boolean)
 // 访问口令与数据文件同目录（不在 git 里）：首次启动自动生成口令。
 const auth = createAuth({ dataDir: DATA_DIR, log: (message) => console.log(message) })
 
@@ -61,6 +65,8 @@ apply(ctx, {
   healthAgents: ['claude', 'mcode', 'codex', 'pi', 'opencode', 'kimi'],
   // 各家 CLI 用它自己的配置，派塔台不改写 claude/settings.json
   claudeWriteModel: false,
+  // 产物接口额外允许只读的根目录（默认空；由 PI_TOWER_EXTRA_ARTIFACT_ROOTS 提供）
+  extraArtifactRoots: EXTRA_ARTIFACT_ROOTS,
   // 内置飞书的配置与共享线程放数据目录：ai-panel-im.json / ai-panel-threads.json
   feishuHome: DATA_DIR,
   // 模型枢纽管理面：页内直接读写的模型枢纽地址与令牌文件（只给管理面用，不改模型中心行为）

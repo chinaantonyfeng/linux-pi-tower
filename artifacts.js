@@ -171,6 +171,9 @@ export function isDeniedName(name) {
 const DENIED_SEGMENTS = new Set([
   '.ssh', '.aws', '.gnupg', '.kube', '.docker', '.git', 'node_modules',
   '.dsh', '.minimax', '.mmx', '.claude', '.codex', '.config', 'appdata',
+  // 2027-01-01：各 CLI 席位工作区里的「配置」目录（settings.json / config.toml 等含 API key、
+  // 令牌的运行时配置）。席位工作区放行给产物接口后，绝不能顺手把这些配置当「产物」读出去。
+  '配置',
 ])
 
 /**

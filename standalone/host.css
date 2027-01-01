@@ -73,7 +73,10 @@ html,body{height:100%;margin:0;background:var(--dsw-bg);color:var(--dsw-text-pri
   html,body{overflow:hidden;overscroll-behavior:none;height:100dvh}
   body{position:fixed;inset:0;width:100%}
   #root{height:100%}
-  .pt-shell{flex-direction:column;height:var(--pt-app-height,100dvh);overflow:hidden}
+  /* ★ 2027-01-01（iOS 软键盘黑屏）：软键盘弹出时 visualViewport 会同时变矮 + 往下滚
+     （offsetTop>0）。壳固定在可视视口上：top 跟 --pt-app-top，height 跟 --pt-app-height。
+     以前只跟高度（还靠布局视口定位），可视区落在壳下方 ⇒ 整屏黑、输入框在可视区外。 */
+  .pt-shell{position:fixed;left:0;right:0;top:var(--pt-app-top,0px);flex-direction:column;height:var(--pt-app-height,100dvh);overflow:hidden}
   .pt-side{width:100%;flex:0 0 auto;flex-direction:row;align-items:center;gap:4px;padding:calc(6px + env(safe-area-inset-top)) 8px 6px;border-right:0;border-bottom:1px solid var(--dsw-border);overflow-x:auto;overflow-y:hidden;-webkit-overflow-scrolling:touch;scrollbar-width:none}
   .pt-side::-webkit-scrollbar{display:none}
   .pt-side h1{display:none}
