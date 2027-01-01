@@ -3391,6 +3391,8 @@ function menuIcon(name) {
   .ap-statusline{width:calc(100% - 20px);max-width:100%;margin:0 auto 6px;padding:0 2px;gap:4px 8px;font-size:10.5px;flex:0 0 auto}
   .ap-compose{width:calc(100% - 16px);max-width:none;margin:6px auto calc(8px + env(safe-area-inset-bottom));border-radius:12px;flex:0 0 auto}
   .ap-textarea,.ap-compose .ap-textarea{font-size:16px}
+  /* 手机端 placeholder 单独缩小一号：16px 的提示语在窄屏会折两行，把 46px 的输入框撑成半截（上下各被裁掉一半） */
+  .ap-compose .ap-textarea::placeholder{font-size:13px;line-height:1.4;letter-spacing:0}
   /* 手机端提示文案（placeholder / 空态）在 JS 里按 isMobileUi() 切换，这里只管样式 */
   .ap-grip{display:none}
   .ap-mmap{display:none}
@@ -7061,8 +7063,8 @@ function menuIcon(name) {
         placeholder: pendingApproval
           ? `有 ${pendingApproval} 个审批等你点「允许 / 拒绝」`
           : viewBusy
-            ? (isMobileUi() ? '正在运行…（点「↑」把消息插进这一轮，■ 停止）' : '正在运行…（Enter 把消息插进这一轮，■ 停止）')
-            : (isMobileUi() ? `给 ${label(cli)} 派任务，点右边「↑」发送` : `给 ${label(cli)} 派任务，Enter 发送，Shift+Enter 换行`),
+            ? (isMobileUi() ? '正在运行… 点「↑」插话，■ 停止' : '正在运行…（Enter 把消息插进这一轮，■ 停止）')
+            : (isMobileUi() ? `给 ${label(cli)} 派任务，点「↑」发送` : `给 ${label(cli)} 派任务，Enter 发送，Shift+Enter 换行`),
       }),
       h('input', {
         ref: fileRef,
