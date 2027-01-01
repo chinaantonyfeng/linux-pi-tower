@@ -69,7 +69,7 @@ html,body{height:100%;margin:0;background:var(--dsw-bg);color:var(--dsw-text-pri
 @media (prefers-reduced-motion: reduce){*{animation-duration:.001ms!important;animation-iteration-count:1!important;transition-duration:.001ms!important}}
 
 /* 手机适配（2027-01-01）：左侧席位栏变成顶部横向条，主区占满剩余高度 */
-@media (max-width:760px){
+@media (max-width:850px){
   html,body{overflow:hidden;overscroll-behavior:none;height:100dvh}
   body{position:fixed;inset:0;width:100%}
   #root{height:100%}

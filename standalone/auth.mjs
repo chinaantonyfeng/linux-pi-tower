@@ -15,7 +15,9 @@
  *          口令 + 设备密钥，缺一不可；白名单里没有的设备，口令对了也返回 403 未授权；
  *        - 会话 cookie 的签名掺入该设备的密钥哈希：吊销设备 → 它手里的 cookie 立刻失效。
  *   ② 访问口令（v1.7.0）：本机（127.0.0.1 / localhost）免登录；其它设备输口令，
- *      成功后发 30 天有效的 HttpOnly 签名 cookie；口令存在 data/ai-panel-auth.json（0600），
+ *      成功后发 HttpOnly 签名 cookie（2027-01-01 统帅：授权了就一直有效，除非服务端吊销——
+ *      所以 exp=0 永不过期，cookie Max-Age 10 年并在每次使用时自动续期）；
+ *      口令存在 data/ai-panel-auth.json（0600），
  *      首次启动自动生成；PI_TOWER_AUTH=off 可关掉鉴权（排障用）；PI_TOWER_PASSWORD 指定固定口令。
  *
  * 公开路径（无需登录）：/login、/devices（仅本机）、静态壳（/standalone/*、/client.js、
@@ -28,7 +30,11 @@ import fs from 'node:fs'
 import path from 'node:path'
 
 const COOKIE_NAME = 'pi_tower_sess'
-const SESSION_MS = 30 * 24 * 3600 * 1000
+// 设备授权后会话长期有效（2027-01-01 统帅：授权了就一直有效，除非服务端吊销）：
+// cookie 里 exp=0 表示永不过期；Max-Age 给 10 年（Chrome 会把 cookie 截到 400 天，
+// 所以 allow() 里每次使用还会自动续期，见 maybeRefreshCookie）。
+const COOKIE_MAX_AGE_SEC = 10 * 365 * 24 * 3600
+const REFRESH_EVERY_MS = 12 * 3600 * 1000
 const MAX_BODY = 8 * 1024
 const MAX_FAILS = 5
 const FAIL_WINDOW_MS = 10 * 60 * 1000
@@ -188,11 +194,17 @@ export function isPublicPath(pathname) {
   return false
 }
 
-/** 从 UA 里猜一个设备名（客户端没给名字时用）。 */
+/** 从 UA 里猜一个设备名（客户端没给名字时用）。国产手机按品牌/系统起名，方便在「设备授权」里认。 */
 function guessDeviceName(ua) {
   const s = String(ua || '')
   if (/iPhone/.test(s)) return 'iPhone'
   if (/iPad/.test(s)) return 'iPad'
+  if (/HarmonyOS|OpenHarmony|HMSCore/i.test(s)) return /HUAWEI|HONOR/i.test(s) ? '华为手机' : '鸿蒙设备'
+  if (/HUAWEI/i.test(s)) return '华为手机'
+  if (/HONOR/i.test(s)) return '荣耀手机'
+  if (/Xiaomi|Redmi|MIUI|HyperOS/i.test(s)) return '小米手机'
+  if (/OPPO|OnePlus|realme/i.test(s)) return 'OPPO 手机'
+  if (/vivo|iQOO/i.test(s)) return 'vivo 手机'
   if (/Android/.test(s)) return 'Android'
   if (/Macintosh/.test(s)) return 'Mac'
   if (/Windows/.test(s)) return 'Windows'
@@ -323,6 +335,7 @@ export function createAuth({ dataDir, env = process.env, log = () => {} } = {}) 
 
   // 会话签名：v2.<exp>.<deviceId>.<sig>，sig = HMAC(secret, "v2.<exp>.<deviceId>.<设备密钥哈希>")
   // —— 掺入设备密钥哈希后，设备被吊销 / 换了设备，旧 cookie 立刻验不过。
+  // exp = 0 表示永不过期（2027-01-01 统帅：授权了就一直有效，除非服务端吊销）。
   const sign = (exp, deviceId, keyHash) => {
     const body = `v2.${exp}.${deviceId}`
     const sig = crypto.createHmac('sha256', state.secret).update(`${body}.${keyHash}`).digest('base64url')
@@ -334,7 +347,8 @@ export function createAuth({ dataDir, env = process.env, log = () => {} } = {}) 
     if (parts.length !== 4 || parts[0] !== 'v2') return null
     const exp = Number(parts[1])
     const deviceId = parts[2]
-    if (!Number.isFinite(exp) || exp < Date.now() || !deviceId) return null
+    if (!Number.isFinite(exp) || exp < 0 || !deviceId) return null
+    if (exp !== 0 && exp < Date.now()) return null
     const device = findDevice(deviceId)
     if (!device || typeof device.keyHash !== 'string' || !device.keyHash) return null
     const want = Buffer.from(crypto.createHmac('sha256', state.secret).update(`v2.${exp}.${deviceId}.${device.keyHash}`).digest('base64url'))
@@ -346,6 +360,20 @@ export function createAuth({ dataDir, env = process.env, log = () => {} } = {}) 
   const currentDevice = (req) => verifyCookie(parseCookies(req.headers?.cookie)[COOKIE_NAME])
 
   const isAuthed = (req) => Boolean(currentDevice(req))
+
+  // 长期会话续期：cookie 是永不过期的，但浏览器可能截短 Max-Age（Chrome 上限 400 天），
+  // 所以每个设备 12 小时内第一次通过鉴权时重发一次 cookie（把 Max-Age 续满）。
+  const lastRefresh = new Map()
+  const maybeRefreshCookie = (req, res, device) => {
+    const now = Date.now()
+    const last = lastRefresh.get(device.id) || 0
+    if (now - last < REFRESH_EVERY_MS) return
+    lastRefresh.set(device.id, now)
+    try {
+      const cookie = sign(0, device.id, device.keyHash)
+      res.setHeader('set-cookie', cookieHeader(req, cookie, COOKIE_MAX_AGE_SEC))
+    } catch { /* 响应已发出就算了 */ }
+  }
 
   const isSecureRequest = (req) => Boolean(req.socket?.encrypted)
     || String(req.headers?.['x-forwarded-proto'] || '').toLowerCase() === 'https'
@@ -489,6 +517,12 @@ button.small{width:auto;height:32px;margin-top:0;padding:0 12px;font-size:12px;b
     var ua = navigator.userAgent || '';
     if (/iPhone/.test(ua)) return 'iPhone';
     if (/iPad/.test(ua)) return 'iPad';
+    if (/HarmonyOS|OpenHarmony|HMSCore/i.test(ua)) return /HUAWEI|HONOR/i.test(ua) ? '华为手机' : '鸿蒙设备';
+    if (/HUAWEI/i.test(ua)) return '华为手机';
+    if (/HONOR/i.test(ua)) return '荣耀手机';
+    if (/Xiaomi|Redmi|MIUI|HyperOS/i.test(ua)) return '小米手机';
+    if (/OPPO|OnePlus|realme/i.test(ua)) return 'OPPO 手机';
+    if (/vivo|iQOO/i.test(ua)) return 'vivo 手机';
     if (/Android/.test(ua)) return 'Android';
     if (/Macintosh/.test(ua)) return 'Mac';
     if (/Windows/.test(ua)) return 'Windows';
@@ -565,7 +599,7 @@ button.small{width:auto;height:32px;margin-top:0;padding:0 12px;font-size:12px;b
     setSteps(3);
     STEP.innerHTML = '<h2>输入访问 Token</h2>' +
       '<p class="sub">这台设备已授权（' + esc(dev.name) + '）。输入访问 Token 即可进入派塔台。</p>' +
-      '<div class="ok"><span class="ok-i">✓</span>设备已授权 · 30 天内免登录</div>' +
+      '<div class="ok"><span class="ok-i">✓</span>设备已授权 · 授权后长期免登录（服务端吊销才失效）</div>' +
       '<label for="pw">访问 Token</label>' +
       '<input id="pw" name="password" type="password" required autofocus placeholder="例如 A7K2-9M4Q-XR3P">' +
       '<button id="go" type="submit">进入派塔台</button>' +
@@ -721,7 +755,11 @@ button.small{width:auto;height:32px;margin-top:0;padding:0 12px;font-size:12px;b
   const allow = (req, res, url) => {
     if (!enabled) return true
     if (isLoopbackCall(req)) return true
-    if (isAuthed(req)) return true
+    const authedDevice = currentDevice(req)
+    if (authedDevice) {
+      maybeRefreshCookie(req, res, authedDevice)
+      return true
+    }
     const pathname = url.pathname || '/'
     if (isPublicPath(pathname)) return true
     // 未登录时扯页面资源（如 favicon 外的 PNG/JSON）也放行，但 API 一律要登录
@@ -1006,8 +1044,8 @@ button.small{width:auto;height:32px;margin-top:0;padding:0 12px;font-size:12px;b
         device.lastSeenAt = Date.now()
         device.lastIp = remoteAddr(req).replace(/^::ffff:/, '')
         saveDevices()
-        const cookie = sign(Date.now() + SESSION_MS, device.id, device.keyHash)
-        sendJson(res, 200, { ok: true }, { 'set-cookie': cookieHeader(req, cookie, Math.floor(SESSION_MS / 1000)) })
+        const cookie = sign(0, device.id, device.keyHash)
+        sendJson(res, 200, { ok: true }, { 'set-cookie': cookieHeader(req, cookie, COOKIE_MAX_AGE_SEC) })
       })()
       return true
     }
@@ -1055,8 +1093,8 @@ button.small{width:auto;height:32px;margin-top:0;padding:0 12px;font-size:12px;b
         const cur = currentDevice(req)
         const headers = {}
         if (cur) {
-          const cookie = sign(Date.now() + SESSION_MS, cur.id, cur.keyHash)
-          headers['set-cookie'] = cookieHeader(req, cookie, Math.floor(SESSION_MS / 1000))
+          const cookie = sign(0, cur.id, cur.keyHash)
+          headers['set-cookie'] = cookieHeader(req, cookie, COOKIE_MAX_AGE_SEC)
         }
         sendJson(res, 200, { ok: true }, headers)
       })()

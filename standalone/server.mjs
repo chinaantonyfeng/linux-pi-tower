@@ -85,6 +85,7 @@ const FILES = {
   '/sw.js': path.join(HERE, 'sw.js'),
   '/standalone/manifest.webmanifest': path.join(HERE, 'manifest.webmanifest'),
   '/standalone/icon-192.png': path.join(HERE, 'icon-192.png'),
+  '/standalone/icon-180.png': path.join(HERE, 'icon-180.png'),
   '/standalone/icon-512.png': path.join(HERE, 'icon-512.png'),
   '/standalone/icon-maskable-512.png': path.join(HERE, 'icon-maskable-512.png'),
 }

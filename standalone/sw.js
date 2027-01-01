@@ -2,13 +2,14 @@
    让手机「添加到主屏幕」后秒开、离线也能看到外壳；所有 /dsh-ai-panel/* 的 API 请求
    永远走网络，不缓存、不拦截（SSE / 流式接口不能被 SW 改道）。
    策略：网络优先、失败回落缓存（network-first）—— 更新版本时不用清缓存也能拿到新壳。 */
-const CACHE = 'pi-tower-shell-v1';
+const CACHE = 'pi-tower-shell-v2';
 const SHELL = [
   '/',
   '/standalone/host.css',
   '/standalone/host.js',
   '/standalone/manifest.webmanifest',
   '/standalone/icon-192.png',
+  '/standalone/icon-180.png',
   '/standalone/icon-512.png',
   '/standalone/vendor/react.production.min.js',
   '/standalone/vendor/react-dom.production.min.js',

@@ -2760,7 +2760,7 @@ function menuIcon(name) {
           const root = document.documentElement;
           if (root.classList.contains('is-mobile') || root.classList.contains('is-touch')) return true;
           const coarse = Boolean(window.matchMedia && window.matchMedia('(pointer:coarse)').matches);
-          return coarse && window.innerWidth <= 760;
+          return coarse && window.innerWidth <= 850;
         } catch { return false; }
       })();
       const sharedEvery = mobilePoll ? 12000 : 6000;
@@ -2846,7 +2846,7 @@ function menuIcon(name) {
 /* 手机（≤760px）：左下角「谁在飞」浮标会正好压在消息输入框/工具栏上（fixed bottom:48px
    与 composer 重叠）⇒ 手机上不画它。运行状态改由两处已有信息承担：
    ① 面板顶栏「运行中 · X 分 Y 秒」；② 顶部席位条上各席位图标的忙碌转圈（.ap-side-ring）。 */
-@media (max-width:760px){.ap-hud{display:none!important}.ap-side-float{display:none!important}}
+@media (max-width:850px){.ap-hud{display:none!important}.ap-side-float{display:none!important}}
 @keyframes ap-spin{to{transform:rotate(360deg)}}
 @keyframes ap-pulse{0%,100%{opacity:.28}50%{opacity:.85}}
 @media (prefers-reduced-motion: reduce){
@@ -3092,7 +3092,7 @@ function menuIcon(name) {
 .ap-home-card{display:flex;flex-direction:column;gap:8px;text-align:left;font:inherit;padding:16px;border-radius:10px;cursor:pointer;border:1px solid var(--dsw-border,rgba(237,237,237,.08));background:var(--dsw-bg-surface,#19191b);color:var(--dsw-text-primary,#ededed);transition:background .12s,border-color .12s}
 .ap-home-card:hover{background:#232325;border-color:rgba(237,237,237,.16)}
 .ap-home-card.is-self{border-color:rgba(224,168,60,.45);grid-column:span 2}
-@media (max-width:760px){.ap-home-card.is-self{grid-column:auto}}
+@media (max-width:850px){.ap-home-card.is-self{grid-column:auto}}
 .ap-home-card.is-off{opacity:.92}
 .ap-home-card-top{display:flex;align-items:center;gap:8px}
 .ap-home-icon{flex:0 0 auto;width:20px;height:20px;border-radius:5px;object-fit:contain}
@@ -3372,7 +3372,7 @@ function menuIcon(name) {
 .ap-notify-btn.pri{background:#e0a83c;border-color:#e0a83c;color:#141415;font-weight:600}
 /* ── 手机适配（2027-01-01）────────────────────────────────── */
 .ap-rail-close{display:none;align-self:flex-end;border:1px solid var(--dsw-border,rgba(237,237,237,.14));border-radius:7px;background:none;color:var(--dsw-text-secondary,#a1a1a6);font:inherit;font-size:12px;padding:5px 10px;cursor:pointer}
-@media (max-width:760px){
+@media (max-width:850px){
   .ap-panel{height:100%;max-height:100dvh;min-height:0}
   .ap-left{min-height:0}
   .ap-body-wrap{flex:1 1 0;min-height:0}
@@ -7833,7 +7833,7 @@ function menuIcon(name) {
 .hb-inv-qrbox{display:inline-block;background:#fff;padding:10px;border-radius:8px;line-height:0}
 .hb-inv-qrbox svg{display:block}
 .hb-inv-qrcap{margin-top:8px;font-size:11px;color:var(--hb-mut)}
-@media (max-width:760px){.hb-inv{grid-template-columns:1fr}}
+@media (max-width:850px){.hb-inv{grid-template-columns:1fr}}
 .ap-hub .seat{border:1px solid var(--hb-line);border-radius:12px;padding:16px;margin-bottom:12px;background:var(--hb-surface,#19191b)}
 .ap-hub .seat.direct{border-style:dashed;background:transparent}
 .ap-hub .checks{display:flex;flex-wrap:wrap;gap:6px 12px;margin:8px 0}
@@ -8533,7 +8533,7 @@ function menuIcon(name) {
 .ap-auth .ax-metric .v small{font-size:12px;color:var(--ax-mut);font-weight:400;margin-left:4px}
 .ap-auth .ax-metric .s{font-size:11px;color:var(--ax-mut);margin-top:2px}
 .ap-auth .ax-badge{display:inline-block;padding:0 5px;border-radius:4px;font-size:11px;background:rgba(224,168,60,.12);color:var(--ax-acc);border:1px solid rgba(224,168,60,.35);margin-left:6px}
-@media (max-width:760px){.ap-auth{padding:0 14px 48px}.ax-metrics{grid-template-columns:repeat(3,minmax(0,1fr))}.ap-auth .ax-row .ax-acts{flex:1 1 100%;justify-content:flex-end}}
+@media (max-width:850px){.ap-auth{padding:0 14px 48px}.ax-metrics{grid-template-columns:repeat(3,minmax(0,1fr))}.ap-auth .ax-row .ax-acts{flex:1 1 100%;justify-content:flex-end}}
 `;
 
     function AuthIcon({ size = 16 } = {}) {
