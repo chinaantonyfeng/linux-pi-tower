@@ -8,8 +8,9 @@
  *      设备即使知道口令也进不来）：
  *        - 每台设备（浏览器）在 localStorage 里生成一对随机密钥（deviceId + deviceSecret），
  *          首次访问时提交「申请授权」，服务端记一条 pending（带 8 位申请码）；
- *        - 授权只能在本机完成：本机打开 /devices 点批准，或本机跑 `standalone/device-admin.mjs
- *          approve <申请码>`（也可通过飞书让助手代跑）。公网 / 局域网的请求一律不能批准；
+ *        - 授权只能在内网完成（isLanCall：本机 127.0.0.1 或局域网私有 IP）：内网打开 /devices 点批准、
+ *          侧栏「设备授权」面板批准，或内网跑 `standalone/device-admin.mjs approve <申请码>`。
+ *          公网（经反代、X-Forwarded-For 是公网 IP）的请求一律不能批准；
  *        - 批准后设备进白名单（data/ai-panel-devices.json，0600），登录必须同时带
  *          口令 + 设备密钥，缺一不可；白名单里没有的设备，口令对了也返回 403 未授权；
  *        - 会话 cookie 的签名掺入该设备的密钥哈希：吊销设备 → 它手里的 cookie 立刻失效。
@@ -133,6 +134,45 @@ export function isLoopbackCall(req) {
   return true
 }
 
+/**
+ * 客户端真实 IP：优先取反代头里的第一个地址，其次 X-Real-IP，最后是 socket 地址。
+ */
+function clientIpOf(req) {
+  const xff = String(req.headers?.['x-forwarded-for'] || '').split(',')[0].trim()
+  const raw = xff || String(req.headers?.['x-real-ip'] || '').trim() || remoteAddr(req)
+  return raw.replace(/^::ffff:/, '').replace(/^\[|\]$/g, '')
+}
+
+/** 私有网段 / 回环：内网地址。 */
+function isPrivateIp(ip) {
+  if (!ip) return false
+  if (ip === '127.0.0.1' || ip === '::1' || ip === 'localhost') return true
+  const m = String(ip).match(/^(\d+)\.(\d+)\.(\d+)\.(\d+)$/)
+  if (m) {
+    const a = Number(m[1])
+    const b = Number(m[2])
+    if (a === 10 || a === 127) return true
+    if (a === 192 && b === 168) return true
+    if (a === 172 && b >= 16 && b <= 31) return true
+    if (a === 169 && b === 254) return true
+    return false
+  }
+  if (/^f[cd][0-9a-f]{2}:/i.test(ip) || /^fe80:/i.test(ip)) return true
+  return false
+}
+
+/**
+ * 是不是「内网来的请求」（2027-01-01 统帅：批准授权必须能连上内网派塔台才允许）：
+ *   - 本机回环调用（无代理头）算；
+ *   - 客户端 IP 是私有网段（10./192.168./172.16-31./127./IPv6 ULA）算 —— 手机连家里 Wi-Fi、
+ *     电脑在内网打开都算内网；
+ *   - 公网 IP（经 openresty 反代进来的外网访客）不算。
+ */
+export function isLanCall(req) {
+  if (isLoopbackCall(req)) return true
+  return isPrivateIp(clientIpOf(req))
+}
+
 /** 不需要登录就能访问的路径。 */
 export function isPublicPath(pathname) {
   const p = String(pathname || '/')
@@ -239,7 +279,7 @@ export function createAuth({ dataDir, env = process.env, log = () => {} } = {}) 
     const deviceId = String(body?.deviceId ?? '').trim()
     const deviceSecret = String(body?.deviceSecret ?? '').trim()
     if (!/^[A-Za-z0-9_-]{16,64}$/.test(deviceId)) return null
-    if (!/^[A-Za-z0-9_-]{32,128}$/.test(deviceSecret)) return null
+    if (!/^[A-Za-z0-9_-]{16,128}$/.test(deviceSecret)) return null
     return { deviceId, deviceSecret, keyHash: sha256Hex(deviceSecret) }
   }
 
@@ -382,11 +422,27 @@ button.small{width:auto;height:32px;margin-top:0;padding:0 12px;font-size:12px;b
 .row .acts{display:flex;gap:6px;flex-shrink:0}
 .sec{font-size:12px;color:#a1a1a6;margin:18px 0 4px;font-weight:600}
 .empty{font-size:12px;color:#8e8e93;padding:8px 0}
+.srv{display:flex;align-items:center;gap:8px;padding:7px 10px;border-radius:9px;background:#1f1f22;border:1px solid rgba(237,237,237,.08);margin:0 0 14px;font-size:12px;min-width:0}
+.srv-k{color:#8e8e93;flex:0 0 auto}
+.srv-v{color:#a1a1a6;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:11.5px;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.srv-a{color:#e0a83c;font-size:11.5px;text-decoration:none;flex:0 0 auto}
+.steps{display:flex;gap:6px;margin:0 0 16px}
+.steps span{flex:1;height:3px;border-radius:2px;background:rgba(237,237,237,.14)}
+.steps span.on{background:#e0a83c}
+.steps span.done{background:rgba(224,168,60,.5)}
+.wait{display:flex;align-items:center;gap:8px;justify-content:center;font-size:12px;color:#8e8e93;margin:10px 0 4px;line-height:1.6}
+.dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:#e0a83c;animation:ptp 1.2s infinite;flex:0 0 7px}
+@keyframes ptp{0%,100%{opacity:.25}50%{opacity:1}}
+.ok{display:flex;align-items:center;gap:10px;border-radius:10px;background:rgba(63,191,127,.08);border:1px solid rgba(63,191,127,.4);padding:10px 12px;font-size:12.5px;color:#9fe3bf;margin:0 0 12px}
+.ok-i{width:20px;height:20px;border-radius:50%;background:#3fbf7f;color:#0d2a1b;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:12px;flex:0 0 20px}
 `
 
   /**
-   * /login 登录页：单页、内联样式与脚本，不依赖任何外部资源（断网 / 内网也能开）。
-   * 流程：本设备未授权 → 申请授权（拿申请码）→ 本地批准 → 输口令登录。
+   * /login 登录页（2027-01-01 统帅设计）：一屏三步 ——
+   *   ① 显示当前服务器地址（外网域名 / 内网 IP 都显示出来，可点「换地址」回壳的服务器页）
+   *   ② 申请授权 → 显示授权码（等内网批准）
+   *   ③ 已批准 → 输入 Token 登录
+   * 单页、内联样式与脚本，不依赖任何外部资源（断网 / 内网也能开）。
    */
   const loginPage = (next, notice = '') => {
     const safeNext = /^\/(?!\/)/.test(String(next || '')) ? String(next) : '/'
@@ -403,19 +459,26 @@ button.small{width:auto;height:32px;margin-top:0;padding:0 12px;font-size:12px;b
 <style>${PAGE_STYLE}</style>
 </head>
 <body>
-<form class="card" id="f" autocomplete="off">
-  <div class="brand"><img src="/standalone/icon-192.png" alt=""><h1>Linux PI TOWER · 派塔台</h1></div>
-  <p class="sub">这个页面可以在你的设备上指挥 AI agent 执行命令。首次访问需要先在本地授权本设备，授权后凭访问口令（token）进入。</p>
-  ${err}
-  <div id="msg"></div>
+<div class="card" id="card">
+  <div class="brand"><img src="/standalone/icon-192.png" alt=""><h1>Linux PI TOWER</h1></div>
+  <div class="srv" id="srv"><span class="srv-k">服务器</span><span class="srv-v" id="srvv"></span><a class="srv-a" id="srvchg" href="#" hidden>换地址</a></div>
+  <div class="steps" id="steps"><span class="on"></span><span></span><span></span></div>
+  <div id="msg">${err}</div>
   <div id="step"></div>
-</form>
+</div>
 <script>
 (function(){
   var NEXT = ${escapeJsonForScript(safeNext)};
   var MSG = document.getElementById('msg');
   var STEP = document.getElementById('step');
-  var f = document.getElementById('f');
+  var STEPS = document.getElementById('steps');
+  var SRV = document.getElementById('srvv');
+  var CHG = document.getElementById('srvchg');
+  try { SRV.textContent = location.host; } catch (e) { SRV.textContent = ''; }
+  // 壳 App（原生）里能「换地址」；浏览器里地址栏就是地址，不显示换地址
+  try { if (window.PI_TOWER_NATIVE && typeof window.PI_TOWER_NATIVE.pickServer === 'function') { CHG.hidden = false; CHG.onclick = function (e) { e.preventDefault(); window.PI_TOWER_NATIVE.pickServer(); }; } } catch (e) { /* ignore */ }
+  var POLL_MS = 3000;
+  var pollTimer = null;
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) { return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]; }); }
   function b64url(bytes) {
     var s = '';
@@ -437,7 +500,7 @@ button.small{width:auto;height:32px;margin-top:0;padding:0 12px;font-size:12px;b
       var d = JSON.parse(localStorage.getItem('pt_device') || 'null');
       if (d && d.id && d.secret) return d;
     } catch (e) { /* ignore */ }
-    var b = new Uint8Array(32);
+    var b = new Uint8Array(48);
     crypto.getRandomValues(b);
     var d = { id: b64url(b.subarray(0, 16)), secret: b64url(b.subarray(16)), name: guessName() };
     try { localStorage.setItem('pt_device', JSON.stringify(d)); } catch (e) { /* ignore */ }
@@ -450,83 +513,118 @@ button.small{width:auto;height:32px;margin-top:0;padding:0 12px;font-size:12px;b
     }).then(function (r) { return r.json().catch(function () { return { ok: false, error: 'HTTP ' + r.status }; }); });
   }
   var dev = getDevice();
-  var polling = false;
+  var state = { step: 'loading', code: '', name: dev.name || '', expiresAt: 0, busy: false };
   function showMsg(text) { MSG.innerHTML = text ? '<div class="msg">' + esc(text) + '</div>' : ''; }
+  function setSteps(n) {
+    var kids = STEPS.children;
+    for (var i = 0; i < kids.length; i++) { kids[i].className = i < n - 1 ? 'done' : (i === n - 1 ? 'on' : ''); }
+  }
+  function clearPoll() { if (pollTimer) { clearTimeout(pollTimer); pollTimer = null; } }
 
-  function renderRequest() {
-    polling = false;
-    STEP.innerHTML = '<p class="sub">这台设备还没有授权。点下面申请授权，再把申请码发给管理员（本机打开 <code>/devices</code> 批准，或在飞书让助手批准）。</p>' +
-      '<button id="req" type="button">申请授权</button>';
-    document.getElementById('req').onclick = function () {
-      var btn = this; btn.disabled = true; btn.textContent = '正在提交…';
-      post('device/request', { deviceId: dev.id, deviceSecret: dev.secret, name: dev.name })
+  function render() {
+    clearPoll();
+    if (state.step === 'loading') { setSteps(1); STEP.innerHTML = '<p class="sub">正在检查这台设备的授权状态…</p>'; return; }
+    if (state.step === 'request') {
+      setSteps(2);
+      STEP.innerHTML = '<h2>授权这台设备</h2>' +
+        '<p class="sub">这台设备还没被授权。点下面「申请授权」拿到授权码，把授权码发给内网的人（或在内网打开 <code>/devices</code>）批准。</p>' +
+        '<button id="req" type="button">申请授权</button>' +
+        '<p class="hint">批准必须在能连上派塔台内网的设备上完成（本机 127.0.0.1 或局域网）；外网不能批准。</p>';
+      document.getElementById('req').onclick = function () {
+        var btn = this; btn.disabled = true; btn.textContent = '正在提交…';
+        post('device/request', { deviceId: dev.id, deviceSecret: dev.secret, name: dev.name })
+          .then(function (d) {
+            if (d && d.ok && d.approved) { state.step = 'login'; render(); return; }
+            if (d && d.ok && d.code) { state.step = 'pending'; state.code = d.code; render(); return; }
+            btn.disabled = false; btn.textContent = '申请授权';
+            showMsg((d && d.error) || '申请失败');
+          })
+          .catch(function (err) {
+            btn.disabled = false; btn.textContent = '申请授权';
+            showMsg('连不上服务：' + (err && err.message ? err.message : err));
+          });
+      };
+      return;
+    }
+    if (state.step === 'pending') {
+      setSteps(2);
+      STEP.innerHTML = '<h2>授权这台设备</h2>' +
+        '<p class="sub">已申请授权。把授权码发给内网的人（或在内网打开 <code>/devices</code> 点批准）：</p>' +
+        '<div class="code" id="codebox">' + esc(state.code) + '</div>' +
+        '<div class="wait"><i class="dot"></i>等待批准中… 批准后下面自动出现 Token 输入框</div>' +
+        '<label for="pw">访问 Token</label>' +
+        '<input id="pw" name="password" type="password" disabled placeholder="批准后再输入">' +
+        '<button id="go" type="submit" disabled>等待批准…</button>';
+      var box = document.getElementById('codebox');
+      if (box) box.onclick = function () { try { navigator.clipboard.writeText(state.code); } catch (e) { /* ignore */ } };
+      clearPoll();
+      pollTimer = setTimeout(poll, POLL_MS);
+      return;
+    }
+    // login
+    setSteps(3);
+    STEP.innerHTML = '<h2>输入访问 Token</h2>' +
+      '<p class="sub">这台设备已授权（' + esc(dev.name) + '）。输入访问 Token 即可进入派塔台。</p>' +
+      '<div class="ok"><span class="ok-i">✓</span>设备已授权 · 30 天内免登录</div>' +
+      '<label for="pw">访问 Token</label>' +
+      '<input id="pw" name="password" type="password" required autofocus placeholder="例如 A7K2-9M4Q-XR3P">' +
+      '<button id="go" type="submit">进入派塔台</button>' +
+      '<p class="hint">Token 在服务器首次启动时生成，保存在 <code>data/ai-panel-auth.json</code>；也可用环境变量 <code>PI_TOWER_PASSWORD</code> 固定。连续输错 5 次锁 10 分钟。</p>';
+      bindSubmit();
+      return;
+  }
+
+  function bindSubmit() {
+    var btn = document.getElementById('go');
+    var pw = document.getElementById('pw');
+    if (!btn || !pw) return;
+    btn.onclick = function (e) {
+      e.preventDefault();
+      var v = (pw.value || '').trim();
+      if (!v) { showMsg('请输入访问 Token'); return; }
+      btn.disabled = true; btn.textContent = '正在核对…';
+      post('login', { password: v, deviceId: dev.id, deviceSecret: dev.secret })
         .then(function (d) {
-          if (d && d.ok && d.approved) { showMsg(''); renderLogin(); return; }
-          if (d && d.ok && d.code) { renderPending(d.code); return; }
-          btn.disabled = false; btn.textContent = '申请授权';
-          showMsg((d && d.error) || '申请失败');
+          if (d && d.ok) { location.replace(NEXT); return; }
+          btn.disabled = false; btn.textContent = '进入派塔台';
+          showMsg((d && d.error) || 'Token 不对');
+          if (d && d.needDeviceApproval) { state.step = 'request'; render(); }
+          else { try { pw.select(); } catch (err) { /* ignore */ } }
         })
         .catch(function (err) {
-          btn.disabled = false; btn.textContent = '申请授权';
+          btn.disabled = false; btn.textContent = '进入派塔台';
           showMsg('连不上服务：' + (err && err.message ? err.message : err));
         });
     };
   }
 
-  function renderPending(code) {
-    STEP.innerHTML = '<p class="sub">已申请授权。请把下面的申请码发给管理员（本机打开 <code>/devices</code> 批准，或通过飞书让助手批准）：</p>' +
-      '<div class="code">' + esc(code) + '</div>' +
-      '<p class="hint">等待批准中…批准后会自动出现口令输入框。</p>';
-    if (!polling) { polling = true; setTimeout(poll, 3000); }
-  }
-
-  function renderLogin() {
-    polling = false;
-    STEP.innerHTML = '<label for="pw">访问口令（token）</label>' +
-      '<input id="pw" name="password" type="password" required autofocus placeholder="例如 A7K2-9M4Q-XR3P">' +
-      '<button id="go" type="submit">进入派塔台</button>' +
-      '<p class="hint">本设备已授权（' + esc(dev.name) + '）。口令在服务端首次启动时生成，保存在 <code>data/ai-panel-auth.json</code>；也可用环境变量 <code>PI_TOWER_PASSWORD</code> 固定。</p>';
-  }
-
   function poll() {
     post('device/status', { deviceId: dev.id, deviceSecret: dev.secret })
       .then(function (d) {
-        if (d && d.approved) { showMsg(''); renderLogin(); return; }
-        if (d && d.pending) { renderPending(d.code); return; }
-        renderRequest();
+        if (d && d.approved) { state.step = 'login'; render(); return; }
+        if (d && d.pending) { state.code = d.code || state.code; state.step = 'pending'; render(); return; }
+        state.step = 'request'; render();
       })
-      .catch(function () { setTimeout(poll, 3000); });
+      .catch(function () { pollTimer = setTimeout(poll, POLL_MS); });
   }
 
-  f.addEventListener('submit', function (e) {
-    e.preventDefault();
+  // 回车提交（input 在 form 外，单独绑定）
+  document.addEventListener('keydown', function (e) {
+    if (e.key !== 'Enter') return;
     var pw = document.getElementById('pw');
-    if (!pw) return;
-    var v = (pw.value || '').trim();
-    if (!v) return;
-    var go = document.getElementById('go');
-    go.disabled = true; go.textContent = '正在核对…';
-    post('login', { password: v, deviceId: dev.id, deviceSecret: dev.secret })
-      .then(function (d) {
-        if (d && d.ok) { location.replace(NEXT); return; }
-        go.disabled = false; go.textContent = '进入派塔台';
-        showMsg((d && d.error) || '口令不对');
-        if (d && d.needDeviceApproval) { renderRequest(); }
-        else { try { pw.select(); } catch (err) { /* ignore */ } }
-      })
-      .catch(function (err) {
-        go.disabled = false; go.textContent = '进入派塔台';
-        showMsg('连不上服务：' + (err && err.message ? err.message : err));
-      });
+    if (pw && document.activeElement === pw) {
+      var go = document.getElementById('go');
+      if (go && !go.disabled) go.click();
+    }
   });
 
   post('device/status', { deviceId: dev.id, deviceSecret: dev.secret })
     .then(function (d) {
-      if (d && d.approved) { renderLogin(); return; }
-      if (d && d.pending) { renderPending(d.code); return; }
-      renderRequest();
+      if (d && d.approved) { state.step = 'login'; render(); return; }
+      if (d && d.pending) { state.code = d.code || ''; state.step = 'pending'; render(); return; }
+      state.step = 'request'; render();
     })
-    .catch(function () { renderRequest(); });
+    .catch(function () { state.step = 'request'; render(); });
 })();
 </script>
 </body>
@@ -670,8 +768,8 @@ button.small{width:auto;height:32px;margin-top:0;padding:0 12px;font-size:12px;b
       return true
     }
     if (pathname === '/devices') {
-      if (!isLoopbackCall(req)) {
-        sendHtml(res, 403, '<!doctype html><meta charset="utf-8"><title>仅本机</title><body style="background:#141415;color:#ededed;font-family:system-ui;padding:40px">设备授权只能在本机打开（127.0.0.1 / localhost）。</body>')
+      if (!isLanCall(req)) {
+        sendHtml(res, 403, '<!doctype html><meta charset="utf-8"><title>仅内网</title><body style="background:#141415;color:#ededed;font-family:system-ui;padding:40px">设备授权只能在局域网内打开（本机 127.0.0.1 或内网地址）。外网访问请先连上内网（或由内网的人批准）。</body>')
         return true
       }
       sendHtml(res, 200, devicesPage())
@@ -686,6 +784,7 @@ button.small{width:auto;height:32px;margin-top:0;padding:0 12px;font-size:12px;b
         enabled,
         authed: enabled ? (isAuthed(req) || isLoopbackCall(req)) : true,
         loopback: isLoopbackCall(req),
+        lan: isLanCall(req),
         deviceRequired: true,
         passwordFile: 'data/ai-panel-auth.json',
         devicesFile: 'data/ai-panel-devices.json',
@@ -769,16 +868,20 @@ button.small{width:auto;height:32px;margin-top:0;padding:0 12px;font-size:12px;b
       return true
     }
 
-    /* ------------------------------ 设备管理（仅本机） */
+    /* ------------------------------ 设备管理（仅内网：本机 127.0.0.1 或局域网） */
     if (action === 'devices' || action.startsWith('devices/')) {
-      if (!isLoopbackCall(req)) {
-        sendJson(res, 403, { ok: false, error: '设备授权只能在本机操作（127.0.0.1 / localhost）' })
+      const lan = isLanCall(req)
+      const authed = isAuthed(req)
+      if (!lan) {
+        sendJson(res, 403, { ok: false, error: '设备授权只能在局域网内操作（本机 127.0.0.1 或内网地址）' })
         return true
       }
       if (action === 'devices') {
         dropExpiredPending()
         sendJson(res, 200, {
           ok: true,
+          lan,
+          authed,
           devices: devices.map((d) => ({
             id: d.id, name: d.name || '', ua: d.ua || '', ip: d.ip || '',
             createdAt: d.createdAt || 0, approvedAt: d.approvedAt || 0, lastSeenAt: d.lastSeenAt || 0, lastIp: d.lastIp || '',
@@ -869,7 +972,7 @@ button.small{width:auto;height:32px;margin-top:0;padding:0 12px;font-size:12px;b
           if (enabled) noteFail(req)
           sendJson(res, 403, {
             ok: false, needDeviceApproval: true,
-            error: '这台设备还没有授权：请先在本地批准（本机打开 /devices，或通过飞书让助手批准），授权后再输入口令',
+            error: '这台设备还没有授权：请先在内网批准（内网打开 /devices，或让内网的人批准），授权后再输入口令',
           })
           return
         }

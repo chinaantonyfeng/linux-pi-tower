@@ -8498,6 +8498,150 @@ function menuIcon(name) {
           body));
     }
 
+    /* ---------- 设备授权（2027-01-01）：侧栏「设备授权」面板 ----------
+       看「谁被授权了、谁在申请、随时吊销」。数据来自 /dsh-ai-panel/auth/devices（仅内网可读）；
+       外网打开时面板只显示「需内网管理」，不影响面板其他功能。 */
+    const AUTH_PANEL_CSS = `
+.ap-auth{--ax-ink:var(--dsw-text-primary,#ededed);--ax-sec:var(--dsw-text-secondary,#a1a1a6);--ax-mut:var(--dsw-text-muted,#8e8e93);--ax-line:var(--dsw-border,rgba(237,237,237,.08));--ax-line2:rgba(237,237,237,.14);--ax-acc:#e0a83c;--ax-good:#4cc38a;--ax-bad:#f07075;position:relative;height:100%;max-height:100vh;min-height:0;box-sizing:border-box;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;padding:0 28px 64px;color:var(--ax-ink);font-size:13px;line-height:1.55;background:var(--dsw-bg,#141415)}
+.ap-auth *{box-sizing:border-box}
+.ap-auth .ax-wrap{max-width:980px;margin:0 auto;padding-top:24px}
+.ap-auth h1{font-size:22px;margin:0 0 4px;font-weight:600}
+.ap-auth .ax-sub{color:var(--ax-mut);font-size:12px;margin:0 0 16px;line-height:1.6}
+.ap-auth .ax-card{border:1px solid var(--ax-line);border-radius:12px;background:#19191b;padding:14px 16px;margin:0 0 12px}
+.ap-auth .ax-card h2{font-size:13px;font-weight:600;margin:0 0 2px}
+.ap-auth .ax-card .ax-hint{color:var(--ax-mut);font-size:11.5px;margin:0 0 10px;line-height:1.6}
+.ap-auth .ax-row{display:flex;gap:10px;align-items:center;padding:10px 12px;border:1px solid var(--ax-line);border-radius:10px;background:#1f1f22;margin:8px 0;flex-wrap:wrap}
+.ap-auth .ax-row .ax-meta{flex:1;min-width:160px}
+.ap-auth .ax-row .ax-name{font-size:13px;font-weight:600;word-break:break-all}
+.ap-auth .ax-row .ax-name .ax-code{font-family:ui-monospace,Consolas,monospace;color:var(--ax-acc);letter-spacing:.08em;margin-left:6px}
+.ap-auth .ax-row .ax-info{font-size:11px;color:var(--ax-mut);line-height:1.6;word-break:break-all;margin-top:2px}
+.ap-auth .ax-row .ax-acts{display:flex;gap:6px;flex:0 0 auto}
+.ap-auth .btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:7px 12px;border-radius:8px;border:1px solid var(--ax-line2);background:#19191b;color:var(--ax-ink);font:inherit;font-size:12px;cursor:pointer;white-space:nowrap}
+.ap-auth .btn:hover:not(:disabled){background:#232325}
+.ap-auth .btn.pri{background:var(--ax-acc);border-color:var(--ax-acc);color:#141415;font-weight:500}
+.ap-auth .btn.danger{color:var(--ax-bad);border-color:rgba(240,112,117,.32);background:transparent}
+.ap-auth .btn.danger:hover:not(:disabled){background:rgba(240,112,117,.12)}
+.ap-auth .btn:disabled{opacity:.45;cursor:default}
+.ap-auth .ax-empty{font-size:12px;color:var(--ax-mut);padding:8px 2px}
+.ap-auth .ax-msg{font-size:12px;border-radius:8px;padding:8px 10px;margin:0 0 10px;line-height:1.6}
+.ap-auth .ax-msg.err{background:rgba(229,72,77,.1);border:1px solid rgba(229,72,77,.35);color:#f0a3a6}
+.ap-auth .ax-msg.ok{background:rgba(76,195,138,.08);border:1px solid rgba(76,195,138,.35);color:#9fe3bf}
+.ap-auth .ax-metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:0 0 12px}
+.ap-auth .ax-metric{border:1px solid var(--ax-line);border-radius:12px;background:#19191b;padding:12px 14px}
+.ap-auth .ax-metric .k{font-size:11.5px;color:var(--ax-mut)}
+.ap-auth .ax-metric .v{font-size:24px;font-weight:500;margin-top:4px;font-variant-numeric:tabular-nums}
+.ap-auth .ax-metric .v small{font-size:12px;color:var(--ax-mut);font-weight:400;margin-left:4px}
+.ap-auth .ax-metric .s{font-size:11px;color:var(--ax-mut);margin-top:2px}
+.ap-auth .ax-badge{display:inline-block;padding:0 5px;border-radius:4px;font-size:11px;background:rgba(224,168,60,.12);color:var(--ax-acc);border:1px solid rgba(224,168,60,.35);margin-left:6px}
+@media (max-width:760px){.ap-auth{padding:0 14px 48px}.ax-metrics{grid-template-columns:repeat(3,minmax(0,1fr))}.ap-auth .ax-row .ax-acts{flex:1 1 100%;justify-content:flex-end}}
+`;
+
+    function AuthIcon({ size = 16 } = {}) {
+      return h('svg', { viewBox: '0 0 24 24', width: size, height: size, 'aria-hidden': true, style: { display: 'block', pointerEvents: 'none' } },
+        h('g', { fill: 'none', stroke: 'currentColor', strokeWidth: 1.7, strokeLinecap: 'round', strokeLinejoin: 'round' },
+          h('path', { d: 'M12 3 4 6v6c0 4.5 3.4 7.8 8 9 4.6-1.2 8-4.5 8-9V6l-8-3z' }),
+          h('path', { d: 'M9 12l2 2 4-4' })));
+    }
+
+    function AuthPanel() {
+      const [data, setData] = React.useState(null);
+      const [error, setError] = React.useState('');
+      const [notice, setNotice] = React.useState('');
+      const [busy, setBusy] = React.useState('');
+      const [loading, setLoading] = React.useState(true);
+
+      const load = React.useCallback(async (quiet) => {
+        if (!quiet) setLoading(true);
+        try {
+          const res = await fetch('/dsh-ai-panel/auth/devices', { credentials: 'same-origin' });
+          const d = await res.json().catch(() => ({ ok: false, error: `HTTP ${res.status}` }));
+          if (!res.ok || !d.ok) throw new Error(d.error || `HTTP ${res.status}`);
+          setData(d); setError('');
+        } catch (e) { setError(String(e?.message ?? e)); }
+        finally { if (!quiet) setLoading(false); }
+      }, []);
+      React.useEffect(() => {
+        load(false);
+        const timer = setInterval(() => { if (!document.hidden) load(true); }, 5000);
+        const onVis = () => { if (!document.hidden) load(true); };
+        document.addEventListener('visibilitychange', onVis);
+        return () => { clearInterval(timer); document.removeEventListener('visibilitychange', onVis); };
+      }, [load]);
+
+      const act = async (sub, body, okMsg) => {
+        setBusy(sub + ':' + (body.code || body.id || '')); setError(''); setNotice('');
+        try {
+          const res = await fetch('/dsh-ai-panel/auth/devices/' + sub, {
+            method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+          });
+          const d = await res.json().catch(() => ({ ok: false, error: `HTTP ${res.status}` }));
+          if (!res.ok || !d.ok) throw new Error(d.error || `HTTP ${res.status}`);
+          setNotice(okMsg || '已操作');
+          await load(true);
+        } catch (e) { setError(String(e?.message ?? e)); }
+        finally { setBusy(''); }
+      };
+
+      const fmt = (ms) => { if (!ms) return '—'; try { return new Date(ms).toLocaleString('zh-CN', { hour12: false }); } catch { return String(ms); } };
+      const devices = data?.devices ?? [];
+      const pending = data?.pending ?? [];
+
+      const head = h('div', null,
+        h('h1', null, '设备授权'),
+        h('p', { className: 'ax-sub' }, '这里是「谁能访问派塔台」的名单：待批准的申请（同意才放行）、已授权设备（可随时吊销，吊销后那台设备立刻进不来）。授权与吊销只在内网可操作（本机 127.0.0.1 或局域网）；外网不能批准。'));
+
+      const msg = error
+        ? h('div', { className: 'ax-msg err', role: 'alert' }, error)
+        : (notice ? h('div', { className: 'ax-msg ok', role: 'status' }, notice) : null);
+
+      const metrics = h('div', { className: 'ax-metrics' },
+        h('div', { className: 'ax-metric' }, h('div', { className: 'k' }, '待批准'), h('div', { className: 'v' }, String(pending.length), h('small', null, '台')),
+          h('div', { className: 's' }, pending.length ? '点「批准」放行' : '没有新的申请')),
+        h('div', { className: 'ax-metric' }, h('div', { className: 'k' }, '已授权'), h('div', { className: 'v' }, String(devices.length), h('small', null, '台')),
+          h('div', { className: 's' }, '可随时吊销')),
+        h('div', { className: 'ax-metric' }, h('div', { className: 'k' }, '最近使用'), h('div', { className: 'v', style: { fontSize: 15, fontWeight: 500 } },
+          devices.length ? fmt(Math.max(...devices.map((d) => d.lastSeenAt || 0))) : '—'),
+          h('div', { className: 's' }, '最后活跃时间')));
+
+      const pendingCard = h('div', { className: 'ax-card' },
+        h('h2', null, '待批准的申请'),
+        h('p', { className: 'ax-hint' }, '新设备第一次访问时会在登录页点「申请授权」拿到授权码，在这里看到后点「批准」，那台设备就能输 Token 登录了。15 分钟没批准会自动过期。'),
+        pending.length === 0
+          ? h('div', { className: 'ax-empty' }, '没有待批准的申请')
+          : pending.map((item) => h('div', { className: 'ax-row', key: item.id },
+            h('div', { className: 'ax-meta' },
+              h('div', { className: 'ax-name' }, item.name || '设备', h('span', { className: 'ax-code' }, item.code || '')),
+              h('div', { className: 'ax-info' }, '申请 ' + fmt(item.createdAt) + ' · IP ' + (item.ip || '—') + (item.ua ? ' · ' + item.ua : ''))),
+            h('div', { className: 'ax-acts' },
+              h('button', { type: 'button', className: 'btn pri', disabled: busy === 'approve:' + item.code || busy === 'approve:' + item.id,
+                onClick: () => act('approve', { code: item.code }, '已批准 ' + (item.name || '设备') + '，它现在可以登录了') }, busy === 'approve:' + item.code ? '批准中…' : '批准'),
+              h('button', { type: 'button', className: 'btn danger', disabled: busy === 'reject:' + item.code,
+                onClick: () => act('reject', { code: item.code }, '已拒绝') }, '拒绝')))));
+
+      const devicesCard = h('div', { className: 'ax-card' },
+        h('h2', null, '已授权设备'),
+        h('p', { className: 'ax-hint' }, '临时给谁授权（比如外网的手机），用完点「吊销」；吊销后那台设备的登录立刻失效，再访问要重新申请授权。'),
+        devices.length === 0
+          ? h('div', { className: 'ax-empty' }, '还没有授权任何设备')
+          : devices.map((item) => h('div', { className: 'ax-row', key: item.id },
+            h('div', { className: 'ax-meta' },
+              h('div', { className: 'ax-name' }, item.name || '设备'),
+              h('div', { className: 'ax-info' }, '授权 ' + fmt(item.approvedAt) + ' · 最后使用 ' + fmt(item.lastSeenAt) + ' · IP ' + (item.lastIp || item.ip || '—') + (item.ua ? ' · ' + item.ua : ''))),
+            h('div', { className: 'ax-acts' },
+              h('button', { type: 'button', className: 'btn danger', disabled: busy === 'revoke:' + item.id,
+                onClick: () => act('revoke', { id: item.id }, '已吊销 ' + (item.name || '设备') + '，它现在进不来了') }, busy === 'revoke:' + item.id ? '吊销中…' : '吊销')))));
+
+      return h('div', { className: 'ap-auth' },
+        h('style', null, AUTH_PANEL_CSS),
+        h('div', { className: 'ax-wrap' },
+          head,
+          msg,
+          metrics,
+          pendingCard,
+          devicesCard,
+          loading && !data ? h('div', { className: 'ax-empty' }, '正在读取设备名单…') : null));
+    }
+
     return {
       inject: ['slots'],
       apply(ctx) {
@@ -8522,6 +8666,7 @@ function menuIcon(name) {
           { id: 'ai-kimi', label: 'Kimi Code', icon: KimiIcon, panel: KimiPanel, updateCli: 'kimi' },
           { id: 'ai-mcode', label: 'MiniMax Code', icon: McodeIcon, panel: McodePanel, updateCli: 'mcode' },
           { id: 'ai-hub', label: '模型枢纽', icon: HubIcon, panel: HubPanel },
+          { id: 'ai-auth', label: '设备授权', icon: AuthIcon, panel: AuthPanel },
         ];
         for (const entry of entries) {
           ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
