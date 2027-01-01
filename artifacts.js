@@ -203,9 +203,11 @@ export function isNoiseArtifactDir(name) {
   if (typeof name !== 'string' || !name) return true
   return name.startsWith('.') || NOISE_ARTIFACT_DIRS.has(name.toLowerCase())
 }
-const NOISE_ARTIFACT_NAME = /^(?:tracking\b|_?tracking[-_]|writer_prompt\b|prompt[-_]|\.)/i
+// 2027-01-01：加「状态台账」（ledger / 台账）—— 席位每轮会更新自己的当前态台账（LEDGER.md），
+// 那是内部状态记录不是交付物，用户明确说「不用把台账当成产物输出」。
+const NOISE_ARTIFACT_NAME = /^(?:tracking\b|_?tracking[-_]|writer_prompt\b|prompt[-_]|ledger(?:[._-]?(?:md|markdown))?$|台账|\.)/i
 const NOISE_ARTIFACT_EXT = /\.(?:bak|tmp|temp|log|lock|swp|swo|orig|rej)$/i
-/** 隐藏文件、追踪底账、写手/提示词文件、备份 / 临时 / 日志类文件不算产物。 */
+/** 隐藏文件、追踪底账、写手/提示词文件、状态台账、备份 / 临时 / 日志类文件不算产物。 */
 export function isNoiseArtifactFile(name) {
   if (typeof name !== 'string' || !name) return true
   return NOISE_ARTIFACT_NAME.test(name) || NOISE_ARTIFACT_EXT.test(name) || /\.bak[-.]/i.test(name)

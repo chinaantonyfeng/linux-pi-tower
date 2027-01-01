@@ -2,15 +2,23 @@
  * 派塔台访问鉴权（Linux 独立版）。
  *
  * 背景：独立服务监听 0.0.0.0，局域网里任何能连上这台 NAS 的人都能打开派塔台，
- * 指挥六个 CLI agent 在你机器上执行命令。这里加一层「访问口令」：
- *   - 本机（127.0.0.1 / localhost）免登录 —— 本机浏览器、定时任务自调用、审批桥、
- *     重启脚本都不受影响；
- *   - 局域网 / 远程：先到 /login 输口令，成功后发 30 天有效的 HttpOnly 签名 cookie；
- *   - 口令只保存在 <dataDir>/ai-panel-auth.json（0600，data/ 不进 git），首次启动自动生成；
- *   - 环境变量 PI_TOWER_AUTH=off 可完全关掉鉴权（排障用）；PI_TOWER_PASSWORD 可指定固定口令。
+ * 指挥六个 CLI agent 在你机器上执行命令。这里加两层「访问保护」：
  *
- * 公开路径（无需登录）：/login、静态壳（/standalone/*、/client.js、/favicon.ico）、
- * /dsh-ai-panel/version、/dsh-ai-panel/auth/*，以及反代给模型枢纽的路径
+ *   ① 设备授权（2027-01-01 统帅：第一次访问必须先授权，授权后凭口令进入；没授权的
+ *      设备即使知道口令也进不来）：
+ *        - 每台设备（浏览器）在 localStorage 里生成一对随机密钥（deviceId + deviceSecret），
+ *          首次访问时提交「申请授权」，服务端记一条 pending（带 8 位申请码）；
+ *        - 授权只能在本机完成：本机打开 /devices 点批准，或本机跑 `standalone/device-admin.mjs
+ *          approve <申请码>`（也可通过飞书让助手代跑）。公网 / 局域网的请求一律不能批准；
+ *        - 批准后设备进白名单（data/ai-panel-devices.json，0600），登录必须同时带
+ *          口令 + 设备密钥，缺一不可；白名单里没有的设备，口令对了也返回 403 未授权；
+ *        - 会话 cookie 的签名掺入该设备的密钥哈希：吊销设备 → 它手里的 cookie 立刻失效。
+ *   ② 访问口令（v1.7.0）：本机（127.0.0.1 / localhost）免登录；其它设备输口令，
+ *      成功后发 30 天有效的 HttpOnly 签名 cookie；口令存在 data/ai-panel-auth.json（0600），
+ *      首次启动自动生成；PI_TOWER_AUTH=off 可关掉鉴权（排障用）；PI_TOWER_PASSWORD 指定固定口令。
+ *
+ * 公开路径（无需登录）：/login、/devices（仅本机）、静态壳（/standalone/*、/client.js、
+ * /favicon.ico）、/dsh-ai-panel/version、/dsh-ai-panel/auth/*，以及反代给模型枢纽的路径
  * （/v1/*、/healthz、/admin/*、/apihub-admin*、/icons/*）—— 那些路径自己有令牌/账号
  * 校验，不能在这里拦，否则 CLI 与模型枢纽管理页会断。
  */
@@ -23,6 +31,11 @@ const SESSION_MS = 30 * 24 * 3600 * 1000
 const MAX_BODY = 8 * 1024
 const MAX_FAILS = 5
 const FAIL_WINDOW_MS = 10 * 60 * 1000
+// 设备申请：待批准申请 15 分钟过期；最多 20 条待批准；同一 IP 10 分钟最多申请 10 次。
+const PENDING_TTL_MS = 15 * 60 * 1000
+const MAX_PENDING = 20
+const REQUEST_WINDOW_MS = 10 * 60 * 1000
+const MAX_REQUESTS_PER_IP = 10
 // 去掉 0/O/1/I 等易混字符，方便口令手工输入
 const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
 
@@ -91,17 +104,33 @@ function safeEqual(a, b) {
   return crypto.timingSafeEqual(ha, hb)
 }
 
+function sha256Hex(value) {
+  return crypto.createHash('sha256').update(String(value ?? '')).digest('hex')
+}
+
 function remoteAddr(req) {
   return String(req.socket?.remoteAddress || '')
 }
 
-/** 是不是「本机内部调用」：连接来自回环，且 Host 也是回环 —— 防 DNS rebinding（域名指向 127.0.0.1 蹭免登录）。 */
+/** 请求头里有没有反代留下的痕迹（openresty / nginx / caddy 都会带）。 */
+function hasProxyHeaders(req) {
+  const h = req.headers || {}
+  return Boolean(h['x-forwarded-for'] || h['x-real-ip'] || h['forwarded'] || h['x-forwarded-host'] || h['x-forwarded-proto'])
+}
+
+/**
+ * 是不是「本机内部调用」：连接来自回环，Host 也是回环（防 DNS rebinding），且没有代理头。
+ * 2027-01-01：加代理头判断 —— 公网请求经 openresty 反代进来时 remoteAddress 也是 127.0.0.1，
+ * 只要反代带了 X-Forwarded-For / X-Real-IP 就绝不算本机（否则公网访客会被当成免登录）。
+ */
 export function isLoopbackCall(req) {
   const addr = remoteAddr(req)
   const loopAddr = addr === '127.0.0.1' || addr === '::1' || addr === '::ffff:127.0.0.1'
   if (!loopAddr) return false
   const host = String(req.headers?.host || '').toLowerCase()
-  return /^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/.test(host)
+  if (!/^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/.test(host)) return false
+  if (hasProxyHeaders(req)) return false
+  return true
 }
 
 /** 不需要登录就能访问的路径。 */
@@ -119,14 +148,35 @@ export function isPublicPath(pathname) {
   return false
 }
 
+/** 从 UA 里猜一个设备名（客户端没给名字时用）。 */
+function guessDeviceName(ua) {
+  const s = String(ua || '')
+  if (/iPhone/.test(s)) return 'iPhone'
+  if (/iPad/.test(s)) return 'iPad'
+  if (/Android/.test(s)) return 'Android'
+  if (/Macintosh/.test(s)) return 'Mac'
+  if (/Windows/.test(s)) return 'Windows'
+  if (/Linux/.test(s)) return 'Linux'
+  return '设备'
+}
+
+function deviceCodeKey(code) {
+  return String(code || '').toUpperCase().replace(/[^A-Z0-9]/g, '')
+}
+
+function escapeHtml(value) {
+  return String(value ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]))
+}
+
 /**
  * @param {object} options
- * @param {string} options.dataDir 数据目录（ai-panel-auth.json 所在）
+ * @param {string} options.dataDir 数据目录（ai-panel-auth.json / ai-panel-devices.json 所在）
  * @param {NodeJS.ProcessEnv} [options.env]
  * @param {(message: string) => void} [options.log]
  */
 export function createAuth({ dataDir, env = process.env, log = () => {} } = {}) {
   const file = path.join(dataDir, 'ai-panel-auth.json')
+  const devicesFile = path.join(dataDir, 'ai-panel-devices.json')
   const enabled = String(env.PI_TOWER_AUTH ?? '').toLowerCase() !== 'off'
   const envPassword = String(env.PI_TOWER_PASSWORD ?? '').trim()
 
@@ -156,6 +206,57 @@ export function createAuth({ dataDir, env = process.env, log = () => {} } = {}) 
     log(`[auth] 已生成访问口令（保存在 ${file}）：${state.password}`)
   }
 
+  /* ------------------------------------------------------------ 设备白名单 */
+
+  let deviceState = readJsonFile(devicesFile)
+  let devices = Array.isArray(deviceState?.devices) ? deviceState.devices.filter((d) => d && typeof d.id === 'string') : []
+  let pending = Array.isArray(deviceState?.pending) ? deviceState.pending.filter((d) => d && typeof d.id === 'string') : []
+
+  const saveDevices = () => {
+    try {
+      writeJsonFileAtomic(devicesFile, { devices, pending, updatedAt: Date.now() })
+    } catch (error) {
+      log(`[auth] 写设备文件失败（${devicesFile}）：${error?.message || error}`)
+    }
+  }
+
+  const dropExpiredPending = () => {
+    const now = Date.now()
+    const before = pending.length
+    pending = pending.filter((d) => d.expiresAt > now)
+    return before !== pending.length
+  }
+
+  const findDevice = (id) => devices.find((d) => d.id === id) || null
+  const findPending = (id) => pending.find((d) => d.id === id) || null
+  const findPendingByCode = (code) => {
+    const key = deviceCodeKey(code)
+    if (!key) return null
+    return pending.find((d) => deviceCodeKey(d.code) === key) || null
+  }
+
+  const validDeviceInput = (body) => {
+    const deviceId = String(body?.deviceId ?? '').trim()
+    const deviceSecret = String(body?.deviceSecret ?? '').trim()
+    if (!/^[A-Za-z0-9_-]{16,64}$/.test(deviceId)) return null
+    if (!/^[A-Za-z0-9_-]{32,128}$/.test(deviceSecret)) return null
+    return { deviceId, deviceSecret, keyHash: sha256Hex(deviceSecret) }
+  }
+
+  /** 设备申请限速（按 IP，10 分钟最多 10 次）。 */
+  const requestLog = new Map()
+  const requestAllowed = (req) => {
+    const key = remoteAddr(req) || 'unknown'
+    const now = Date.now()
+    const item = requestLog.get(key)
+    if (!item || now - item.first > REQUEST_WINDOW_MS) {
+      requestLog.set(key, { count: 1, first: now })
+      return true
+    }
+    item.count += 1
+    return item.count <= MAX_REQUESTS_PER_IP
+  }
+
   /** 登录失败限速：按来源 IP，10 分钟内错 5 次锁到窗口结束。 */
   const fails = new Map()
   const failKey = (req) => remoteAddr(req) || 'unknown'
@@ -178,26 +279,33 @@ export function createAuth({ dataDir, env = process.env, log = () => {} } = {}) 
   }
   const clearFails = (req) => fails.delete(failKey(req))
 
-  const sign = (exp) => {
-    const body = `v1.${exp}`
-    const sig = crypto.createHmac('sha256', state.secret).update(body).digest('base64url')
+  /* ------------------------------------------------------------- 会话 cookie */
+
+  // 会话签名：v2.<exp>.<deviceId>.<sig>，sig = HMAC(secret, "v2.<exp>.<deviceId>.<设备密钥哈希>")
+  // —— 掺入设备密钥哈希后，设备被吊销 / 换了设备，旧 cookie 立刻验不过。
+  const sign = (exp, deviceId, keyHash) => {
+    const body = `v2.${exp}.${deviceId}`
+    const sig = crypto.createHmac('sha256', state.secret).update(`${body}.${keyHash}`).digest('base64url')
     return `${body}.${sig}`
   }
 
   const verifyCookie = (value) => {
     const parts = String(value || '').split('.')
-    if (parts.length !== 3 || parts[0] !== 'v1') return false
+    if (parts.length !== 4 || parts[0] !== 'v2') return null
     const exp = Number(parts[1])
-    if (!Number.isFinite(exp) || exp < Date.now()) return false
-    const want = Buffer.from(crypto.createHmac('sha256', state.secret).update(`v1.${exp}`).digest('base64url'))
-    const got = Buffer.from(parts[2])
-    return want.length === got.length && crypto.timingSafeEqual(want, got)
+    const deviceId = parts[2]
+    if (!Number.isFinite(exp) || exp < Date.now() || !deviceId) return null
+    const device = findDevice(deviceId)
+    if (!device || typeof device.keyHash !== 'string' || !device.keyHash) return null
+    const want = Buffer.from(crypto.createHmac('sha256', state.secret).update(`v2.${exp}.${deviceId}.${device.keyHash}`).digest('base64url'))
+    const got = Buffer.from(parts[3])
+    if (want.length !== got.length || !crypto.timingSafeEqual(want, got)) return null
+    return device
   }
 
-  const isAuthed = (req) => {
-    const cookies = parseCookies(req.headers?.cookie)
-    return verifyCookie(cookies[COOKIE_NAME])
-  }
+  const currentDevice = (req) => verifyCookie(parseCookies(req.headers?.cookie)[COOKIE_NAME])
+
+  const isAuthed = (req) => Boolean(currentDevice(req))
 
   const isSecureRequest = (req) => Boolean(req.socket?.encrypted)
     || String(req.headers?.['x-forwarded-proto'] || '').toLowerCase() === 'https'
@@ -243,28 +351,15 @@ export function createAuth({ dataDir, env = process.env, log = () => {} } = {}) 
     res.end(body)
   }
 
-  /**
-   * /login 登录页：单页、内联样式与脚本，不依赖任何外部资源（断网 / 内网也能开）。
-   * 输入口令 → POST /dsh-ai-panel/auth/login → 成功跳转 next（只接受站内路径）。
-   */
-  const loginPage = (next, notice = '') => {
-    const safeNext = /^\/(?!\/)/.test(String(next || '')) ? String(next) : '/'
-    const err = notice ? `<div class="msg">${String(notice).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]))}</div>` : ''
-    return `<!doctype html>
-<html lang="zh-Hans">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#141415">
-<title>登录 · Linux PI TOWER</title>
-<link rel="manifest" href="/standalone/manifest.webmanifest">
-<link rel="apple-touch-icon" href="/standalone/icon-192.png">
-<style>
+  /* ------------------------------------------------------------------ 页面 */
+
+  const PAGE_STYLE = `
 :root{color-scheme:dark}
 *{box-sizing:border-box}
 html,body{height:100%;margin:0}
 body{background:#141415;color:#ededed;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","Noto Sans CJK SC","Source Han Sans SC",system-ui,sans-serif;-webkit-font-smoothing:antialiased;display:flex;align-items:center;justify-content:center;padding:24px 16px}
 .card{width:min(380px,100%);background:#19191b;border:1px solid rgba(237,237,237,.1);border-radius:14px;padding:28px 24px 24px;box-shadow:0 16px 48px rgba(0,0,0,.45)}
+.card.wide{width:min(720px,100%)}
 .brand{display:flex;align-items:center;gap:10px;margin-bottom:6px}
 .brand img{width:30px;height:30px;border-radius:8px}
 .brand h1{font-size:15px;font-weight:600;margin:0;letter-spacing:0}
@@ -274,58 +369,252 @@ input{width:100%;height:42px;padding:0 12px;border-radius:9px;border:1px solid r
 input:focus{border-color:#e0a83c;box-shadow:0 0 0 3px rgba(224,168,60,.18)}
 button{width:100%;height:42px;margin-top:14px;border:0;border-radius:9px;background:#e0a83c;color:#141415;font:inherit;font-size:14px;font-weight:600;cursor:pointer}
 button:disabled{opacity:.6;cursor:default}
+button.ghost{background:#26262a;color:#ededed;border:1px solid rgba(237,237,237,.14)}
+button.small{width:auto;height:32px;margin-top:0;padding:0 12px;font-size:12px;border-radius:8px}
 .msg{margin:0 0 12px;padding:8px 10px;border-radius:8px;background:rgba(229,72,77,.1);border:1px solid rgba(229,72,77,.35);color:#f0a3a6;font-size:12px;line-height:1.6}
 .hint{margin:14px 0 0;font-size:11.5px;color:#8e8e93;line-height:1.7}
 .hint code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:11px;color:#a1a1a6;word-break:break-all}
-</style>
+.code{margin:10px 0 6px;padding:14px 12px;border-radius:10px;background:#1f1f22;border:1px dashed rgba(224,168,60,.5);color:#e0a83c;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:22px;letter-spacing:.16em;text-align:center;user-select:all}
+.row{display:flex;gap:8px;align-items:flex-start;justify-content:space-between;padding:10px 12px;border-radius:10px;background:#1f1f22;border:1px solid rgba(237,237,237,.08);margin:8px 0}
+.row .meta{min-width:0;flex:1}
+.row .name{font-size:13px;font-weight:600;color:#ededed;word-break:break-all}
+.row .sub2{font-size:11px;color:#8e8e93;line-height:1.6;word-break:break-all}
+.row .acts{display:flex;gap:6px;flex-shrink:0}
+.sec{font-size:12px;color:#a1a1a6;margin:18px 0 4px;font-weight:600}
+.empty{font-size:12px;color:#8e8e93;padding:8px 0}
+`
+
+  /**
+   * /login 登录页：单页、内联样式与脚本，不依赖任何外部资源（断网 / 内网也能开）。
+   * 流程：本设备未授权 → 申请授权（拿申请码）→ 本地批准 → 输口令登录。
+   */
+  const loginPage = (next, notice = '') => {
+    const safeNext = /^\/(?!\/)/.test(String(next || '')) ? String(next) : '/'
+    const err = notice ? `<div class="msg">${escapeHtml(notice)}</div>` : ''
+    return `<!doctype html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#141415">
+<title>登录 · Linux PI TOWER</title>
+<link rel="manifest" href="/standalone/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/standalone/icon-192.png">
+<style>${PAGE_STYLE}</style>
 </head>
 <body>
 <form class="card" id="f" autocomplete="off">
   <div class="brand"><img src="/standalone/icon-192.png" alt=""><h1>Linux PI TOWER · 派塔台</h1></div>
-  <p class="sub">这个页面可以在你电脑上指挥 AI agent 执行命令。为防局域网里其他人误入，请先输入访问口令。</p>
+  <p class="sub">这个页面可以在你的设备上指挥 AI agent 执行命令。首次访问需要先在本地授权本设备，授权后凭访问口令（token）进入。</p>
   ${err}
-  <label for="pw">访问口令</label>
-  <input id="pw" name="password" type="password" required autofocus placeholder="例如 A7K2-9M4Q-XR3P">
-  <button id="go" type="submit">进入派塔台</button>
-  <p class="hint">口令在服务端首次启动时自动生成，保存在数据目录的 <code>data/ai-panel-auth.json</code>；也可以把它写到环境变量 <code>PI_TOWER_PASSWORD</code> 固定下来。</p>
+  <div id="msg"></div>
+  <div id="step"></div>
 </form>
 <script>
 (function(){
   var NEXT = ${escapeJsonForScript(safeNext)};
+  var MSG = document.getElementById('msg');
+  var STEP = document.getElementById('step');
   var f = document.getElementById('f');
-  var pw = document.getElementById('pw');
-  var go = document.getElementById('go');
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) { return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]; }); }
+  function b64url(bytes) {
+    var s = '';
+    for (var i = 0; i < bytes.length; i++) s += String.fromCharCode(bytes[i]);
+    return btoa(s).replace(/\\+/g, '-').replace(/\\//g, '_').replace(/=+$/, '');
+  }
+  function guessName() {
+    var ua = navigator.userAgent || '';
+    if (/iPhone/.test(ua)) return 'iPhone';
+    if (/iPad/.test(ua)) return 'iPad';
+    if (/Android/.test(ua)) return 'Android';
+    if (/Macintosh/.test(ua)) return 'Mac';
+    if (/Windows/.test(ua)) return 'Windows';
+    if (/Linux/.test(ua)) return 'Linux';
+    return '设备';
+  }
+  function getDevice() {
+    try {
+      var d = JSON.parse(localStorage.getItem('pt_device') || 'null');
+      if (d && d.id && d.secret) return d;
+    } catch (e) { /* ignore */ }
+    var b = new Uint8Array(32);
+    crypto.getRandomValues(b);
+    var d = { id: b64url(b.subarray(0, 16)), secret: b64url(b.subarray(16)), name: guessName() };
+    try { localStorage.setItem('pt_device', JSON.stringify(d)); } catch (e) { /* ignore */ }
+    return d;
+  }
+  function post(action, body) {
+    return fetch('/dsh-ai-panel/auth/' + action, {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body || {})
+    }).then(function (r) { return r.json().catch(function () { return { ok: false, error: 'HTTP ' + r.status }; }); });
+  }
+  var dev = getDevice();
+  var polling = false;
+  function showMsg(text) { MSG.innerHTML = text ? '<div class="msg">' + esc(text) + '</div>' : ''; }
+
+  function renderRequest() {
+    polling = false;
+    STEP.innerHTML = '<p class="sub">这台设备还没有授权。点下面申请授权，再把申请码发给管理员（本机打开 <code>/devices</code> 批准，或在飞书让助手批准）。</p>' +
+      '<button id="req" type="button">申请授权</button>';
+    document.getElementById('req').onclick = function () {
+      var btn = this; btn.disabled = true; btn.textContent = '正在提交…';
+      post('device/request', { deviceId: dev.id, deviceSecret: dev.secret, name: dev.name })
+        .then(function (d) {
+          if (d && d.ok && d.approved) { showMsg(''); renderLogin(); return; }
+          if (d && d.ok && d.code) { renderPending(d.code); return; }
+          btn.disabled = false; btn.textContent = '申请授权';
+          showMsg((d && d.error) || '申请失败');
+        })
+        .catch(function (err) {
+          btn.disabled = false; btn.textContent = '申请授权';
+          showMsg('连不上服务：' + (err && err.message ? err.message : err));
+        });
+    };
+  }
+
+  function renderPending(code) {
+    STEP.innerHTML = '<p class="sub">已申请授权。请把下面的申请码发给管理员（本机打开 <code>/devices</code> 批准，或通过飞书让助手批准）：</p>' +
+      '<div class="code">' + esc(code) + '</div>' +
+      '<p class="hint">等待批准中…批准后会自动出现口令输入框。</p>';
+    if (!polling) { polling = true; setTimeout(poll, 3000); }
+  }
+
+  function renderLogin() {
+    polling = false;
+    STEP.innerHTML = '<label for="pw">访问口令（token）</label>' +
+      '<input id="pw" name="password" type="password" required autofocus placeholder="例如 A7K2-9M4Q-XR3P">' +
+      '<button id="go" type="submit">进入派塔台</button>' +
+      '<p class="hint">本设备已授权（' + esc(dev.name) + '）。口令在服务端首次启动时生成，保存在 <code>data/ai-panel-auth.json</code>；也可用环境变量 <code>PI_TOWER_PASSWORD</code> 固定。</p>';
+  }
+
+  function poll() {
+    post('device/status', { deviceId: dev.id, deviceSecret: dev.secret })
+      .then(function (d) {
+        if (d && d.approved) { showMsg(''); renderLogin(); return; }
+        if (d && d.pending) { renderPending(d.code); return; }
+        renderRequest();
+      })
+      .catch(function () { setTimeout(poll, 3000); });
+  }
+
   f.addEventListener('submit', function (e) {
     e.preventDefault();
+    var pw = document.getElementById('pw');
+    if (!pw) return;
     var v = (pw.value || '').trim();
     if (!v) return;
+    var go = document.getElementById('go');
     go.disabled = true; go.textContent = '正在核对…';
-    fetch('/dsh-ai-panel/auth/login', {
-      method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ password: v })
-    }).then(function (r) { return r.json().catch(function () { return { ok: false }; }); })
+    post('login', { password: v, deviceId: dev.id, deviceSecret: dev.secret })
       .then(function (d) {
         if (d && d.ok) { location.replace(NEXT); return; }
         go.disabled = false; go.textContent = '进入派塔台';
-        var old = document.querySelector('.msg');
-        if (old) old.remove();
-        var m = document.createElement('div'); m.className = 'msg';
-        m.textContent = (d && d.error) || '口令不对';
-        f.insertBefore(m, f.children[1]);
-        pw.select();
+        showMsg((d && d.error) || '口令不对');
+        if (d && d.needDeviceApproval) { renderRequest(); }
+        else { try { pw.select(); } catch (err) { /* ignore */ } }
       })
       .catch(function (err) {
         go.disabled = false; go.textContent = '进入派塔台';
-        var m = document.createElement('div'); m.className = 'msg';
-        m.textContent = '连不上服务：' + (err && err.message ? err.message : err);
-        f.insertBefore(m, f.children[1]);
+        showMsg('连不上服务：' + (err && err.message ? err.message : err));
       });
   });
+
+  post('device/status', { deviceId: dev.id, deviceSecret: dev.secret })
+    .then(function (d) {
+      if (d && d.approved) { renderLogin(); return; }
+      if (d && d.pending) { renderPending(d.code); return; }
+      renderRequest();
+    })
+    .catch(function () { renderRequest(); });
 })();
 </script>
 </body>
 </html>`
   }
+
+  /**
+   * /devices 设备授权管理页（仅本机可访问）：批准 / 拒绝待授权申请，吊销已授权设备。
+   */
+  const devicesPage = () => `<!doctype html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#141415">
+<title>设备授权 · Linux PI TOWER</title>
+<style>${PAGE_STYLE}</style>
+</head>
+<body>
+<div class="card wide">
+  <div class="brand"><img src="/standalone/icon-192.png" alt=""><h1>Linux PI TOWER · 设备授权（仅本机）</h1></div>
+  <p class="sub">新设备第一次访问需要先在这里批准（或在本机跑 <code>node standalone/device-admin.mjs approve 申请码</code>）。批准后该设备凭访问口令登录；没授权的设备即使知道口令也进不来。</p>
+  <div id="msg"></div>
+  <div class="sec">待批准的申请</div>
+  <div id="pending"></div>
+  <div class="sec">已授权设备</div>
+  <div id="devices"></div>
+  <p class="hint">每 3 秒自动刷新。手机主屏图标（PWA）与 Safari 里的页面在 iOS 上是两套独立存储，需要各自授权一次。</p>
+</div>
+<script>
+(function(){
+  var MSG = document.getElementById('msg');
+  var PENDING = document.getElementById('pending');
+  var DEVICES = document.getElementById('devices');
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) { return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]; }); }
+  function fmt(ms) { if (!ms) return '—'; try { return new Date(ms).toLocaleString(); } catch (e) { return String(ms); } }
+  function showMsg(text) { MSG.innerHTML = text ? '<div class="msg">' + esc(text) + '</div>' : ''; }
+  function act(action, body) {
+    return fetch('/dsh-ai-panel/auth/devices/' + action, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body || {})
+    }).then(function (r) { return r.json().catch(function () { return { ok: false, error: 'HTTP ' + r.status }; }); });
+  }
+  function row(item, kind) {
+    var el = document.createElement('div');
+    el.className = 'row';
+    var meta = document.createElement('div');
+    meta.className = 'meta';
+    var name = document.createElement('div');
+    name.className = 'name';
+    name.textContent = (item.name || '设备') + (kind === 'pending' ? '（申请码 ' + (item.code || '') + '）' : '');
+    var sub = document.createElement('div');
+    sub.className = 'sub2';
+    sub.textContent = (kind === 'pending' ? '申请 ' + fmt(item.createdAt) : '授权 ' + fmt(item.approvedAt) + ' · 最后使用 ' + fmt(item.lastSeenAt)) + ' · IP ' + (item.ip || '—') + (item.ua ? ' · ' + item.ua : '');
+    meta.appendChild(name); meta.appendChild(sub);
+    var acts = document.createElement('div');
+    acts.className = 'acts';
+    function btn(label, cls, fn) {
+      var b = document.createElement('button');
+      b.type = 'button'; b.className = 'small' + (cls ? ' ' + cls : ''); b.textContent = label;
+      b.onclick = function () { b.disabled = true; fn().then(function (d) { if (d && !d.ok) showMsg(d.error || '操作失败'); else showMsg(''); load(); }).catch(function (e) { showMsg(String(e && e.message || e)); b.disabled = false; }); };
+      return b;
+    }
+    if (kind === 'pending') {
+      acts.appendChild(btn('批准', '', function () { return act('approve', { code: item.code }); }));
+      acts.appendChild(btn('拒绝', 'ghost', function () { return act('reject', { code: item.code }); }));
+    } else {
+      acts.appendChild(btn('吊销', 'ghost', function () { return act('revoke', { id: item.id }); }));
+    }
+    el.appendChild(meta); el.appendChild(acts);
+    return el;
+  }
+  function load() {
+    fetch('/dsh-ai-panel/auth/devices').then(function (r) { return r.json(); }).then(function (d) {
+      if (!d || !d.ok) { showMsg((d && d.error) || '读取失败'); return; }
+      PENDING.innerHTML = '';
+      DEVICES.innerHTML = '';
+      if (!d.pending || !d.pending.length) { var e1 = document.createElement('div'); e1.className = 'empty'; e1.textContent = '没有待批准的申请'; PENDING.appendChild(e1); }
+      else d.pending.forEach(function (item) { PENDING.appendChild(row(item, 'pending')); });
+      if (!d.devices || !d.devices.length) { var e2 = document.createElement('div'); e2.className = 'empty'; e2.textContent = '还没有授权任何设备'; DEVICES.appendChild(e2); }
+      else d.devices.forEach(function (item) { DEVICES.appendChild(row(item, 'device')); });
+    }).catch(function () { /* 稍后再试 */ });
+  }
+  load();
+  setInterval(load, 3000);
+})();
+</script>
+</body>
+</html>`
 
   /**
    * 拦一道：放行返回 true；拦下（已写完响应）返回 false。
@@ -353,11 +642,19 @@ button:disabled{opacity:.6;cursor:default}
   }
 
   /**
-   * 处理 /dsh-ai-panel/auth/* 路由。已处理返回 true。
-   *   GET  /dsh-ai-panel/auth/status    → {ok, enabled, authed, loopback}
-   *   POST /dsh-ai-panel/auth/login     {password} → 发会话 cookie
-   *   POST /dsh-ai-panel/auth/logout    → 清 cookie
-   *   POST /dsh-ai-panel/auth/password  {current, next} → 改口令（需登录或本机）
+   * 处理 /login、/devices 与 /dsh-ai-panel/auth/* 路由。已处理返回 true。
+   *   GET  /login                          → 登录页（设备申请 + 口令）
+   *   GET  /devices                        → 设备授权管理页（仅本机）
+   *   GET  /dsh-ai-panel/auth/status       → {ok, enabled, authed, loopback, deviceRequired}
+   *   POST /dsh-ai-panel/auth/device/request {deviceId, deviceSecret, name} → 申请授权（拿申请码）
+   *   POST /dsh-ai-panel/auth/device/status  {deviceId, deviceSecret} → {approved, pending, code}
+   *   POST /dsh-ai-panel/auth/login        {password, deviceId, deviceSecret} → 发会话 cookie
+   *   POST /dsh-ai-panel/auth/logout       → 清 cookie
+   *   POST /dsh-ai-panel/auth/password     {current, next} → 改口令（需登录或本机）
+   *   GET  /dsh-ai-panel/auth/devices      → 设备/待批准列表（仅本机）
+   *   POST /dsh-ai-panel/auth/devices/approve {code|id} → 批准（仅本机）
+   *   POST /dsh-ai-panel/auth/devices/reject  {code|id} → 拒绝（仅本机）
+   *   POST /dsh-ai-panel/auth/devices/revoke  {id}      → 吊销（仅本机）
    */
   const handle = (req, res, url) => {
     const pathname = url.pathname || '/'
@@ -372,6 +669,14 @@ button:disabled{opacity:.6;cursor:default}
       sendHtml(res, 200, loginPage(next))
       return true
     }
+    if (pathname === '/devices') {
+      if (!isLoopbackCall(req)) {
+        sendHtml(res, 403, '<!doctype html><meta charset="utf-8"><title>仅本机</title><body style="background:#141415;color:#ededed;font-family:system-ui;padding:40px">设备授权只能在本机打开（127.0.0.1 / localhost）。</body>')
+        return true
+      }
+      sendHtml(res, 200, devicesPage())
+      return true
+    }
     if (!pathname.startsWith('/dsh-ai-panel/auth/')) return false
     const action = pathname.slice('/dsh-ai-panel/auth/'.length)
 
@@ -381,11 +686,170 @@ button:disabled{opacity:.6;cursor:default}
         enabled,
         authed: enabled ? (isAuthed(req) || isLoopbackCall(req)) : true,
         loopback: isLoopbackCall(req),
+        deviceRequired: true,
         passwordFile: 'data/ai-panel-auth.json',
+        devicesFile: 'data/ai-panel-devices.json',
       })
       return true
     }
 
+    /* ------------------------------ 设备申请（公开，未授权设备可用） */
+    if (action === 'device/request') {
+      if (req.method !== 'POST') { sendJson(res, 405, { ok: false, error: 'POST only' }); return true }
+      void (async () => {
+        const body = await readBody(req)
+        if (!body || typeof body !== 'object') { sendJson(res, 400, { ok: false, error: '请求体不合法' }); return }
+        const input = validDeviceInput(body)
+        if (!input) { sendJson(res, 400, { ok: false, error: '设备参数不合法' }); return }
+        dropExpiredPending()
+        const ua = String(req.headers?.['user-agent'] || '').slice(0, 200)
+        const ip = remoteAddr(req).replace(/^::ffff:/, '')
+        const name = String(body.name || '').trim().slice(0, 40) || guessDeviceName(ua)
+        const existing = findDevice(input.deviceId)
+        if (existing) {
+          if (existing.keyHash !== input.keyHash) { sendJson(res, 409, { ok: false, error: '设备 id 冲突' }); return }
+          existing.lastSeenAt = Date.now()
+          saveDevices()
+          sendJson(res, 200, { ok: true, approved: true })
+          return
+        }
+        const already = findPending(input.deviceId)
+        if (already) {
+          if (already.keyHash !== input.keyHash) { sendJson(res, 409, { ok: false, error: '设备 id 冲突' }); return }
+          already.name = name
+          already.ua = ua
+          already.ip = ip
+          already.expiresAt = Date.now() + PENDING_TTL_MS
+          saveDevices()
+          sendJson(res, 200, { ok: true, pending: true, code: already.code, expiresInSec: Math.round(PENDING_TTL_MS / 1000) })
+          return
+        }
+        if (!requestAllowed(req)) { sendJson(res, 429, { ok: false, error: '申请太频繁，请稍后再试' }); return }
+        if (pending.length >= MAX_PENDING) { sendJson(res, 429, { ok: false, error: '待批准的申请太多，请先在 /devices 处理' }); return }
+        const item = {
+          id: input.deviceId,
+          keyHash: input.keyHash,
+          code: `${randomChars(4)}-${randomChars(4)}`,
+          name,
+          ua,
+          ip,
+          createdAt: Date.now(),
+          expiresAt: Date.now() + PENDING_TTL_MS,
+        }
+        pending.push(item)
+        saveDevices()
+        log(`[auth] 新设备申请授权：${name} (${ip}) 申请码 ${item.code} —— 本机打开 /devices 或 node standalone/device-admin.mjs approve ${item.code}`)
+        sendJson(res, 200, { ok: true, pending: true, code: item.code, expiresInSec: Math.round(PENDING_TTL_MS / 1000) })
+      })()
+      return true
+    }
+
+    if (action === 'device/status') {
+      if (req.method !== 'POST') { sendJson(res, 405, { ok: false, error: 'POST only' }); return true }
+      void (async () => {
+        const body = await readBody(req)
+        const input = validDeviceInput(body || {})
+        if (!input) { sendJson(res, 400, { ok: false, error: '设备参数不合法' }); return }
+        dropExpiredPending()
+        const device = findDevice(input.deviceId)
+        if (device && device.keyHash === input.keyHash) {
+          sendJson(res, 200, { ok: true, approved: true, name: device.name || '' })
+          return
+        }
+        const item = findPending(input.deviceId)
+        if (item && item.keyHash === input.keyHash) {
+          sendJson(res, 200, {
+            ok: true, approved: false, pending: true, code: item.code, name: item.name || '',
+            expiresInSec: Math.max(0, Math.round((item.expiresAt - Date.now()) / 1000)),
+          })
+          return
+        }
+        sendJson(res, 200, { ok: true, approved: false, pending: false })
+      })()
+      return true
+    }
+
+    /* ------------------------------ 设备管理（仅本机） */
+    if (action === 'devices' || action.startsWith('devices/')) {
+      if (!isLoopbackCall(req)) {
+        sendJson(res, 403, { ok: false, error: '设备授权只能在本机操作（127.0.0.1 / localhost）' })
+        return true
+      }
+      if (action === 'devices') {
+        dropExpiredPending()
+        sendJson(res, 200, {
+          ok: true,
+          devices: devices.map((d) => ({
+            id: d.id, name: d.name || '', ua: d.ua || '', ip: d.ip || '',
+            createdAt: d.createdAt || 0, approvedAt: d.approvedAt || 0, lastSeenAt: d.lastSeenAt || 0, lastIp: d.lastIp || '',
+          })),
+          pending: pending.map((d) => ({
+            id: d.id, code: d.code, name: d.name || '', ua: d.ua || '', ip: d.ip || '',
+            createdAt: d.createdAt || 0, expiresAt: d.expiresAt || 0,
+          })),
+        })
+        return true
+      }
+      if (req.method !== 'POST') { sendJson(res, 405, { ok: false, error: 'POST only' }); return true }
+      const sub = action.slice('devices/'.length)
+      void (async () => {
+        const body = await readBody(req)
+        if (!body || typeof body !== 'object') { sendJson(res, 400, { ok: false, error: '请求体不合法' }); return }
+        dropExpiredPending()
+        if (sub === 'approve') {
+          const code = String(body.code ?? '').trim()
+          const id = String(body.id ?? '').trim()
+          let item = null
+          if (code) item = findPendingByCode(code)
+          else if (id) item = findPending(id) || findPendingByCode(id)
+          if (!item) { sendJson(res, 404, { ok: false, error: '找不到这条申请（可能已过期或已处理）' }); return }
+          pending = pending.filter((d) => d.id !== item.id)
+          devices = devices.filter((d) => d.id !== item.id)
+          const device = {
+            id: item.id,
+            keyHash: item.keyHash,
+            name: item.name || '设备',
+            ua: item.ua || '',
+            ip: item.ip || '',
+            createdAt: item.createdAt || Date.now(),
+            approvedAt: Date.now(),
+            lastSeenAt: Date.now(),
+            lastIp: item.ip || '',
+          }
+          devices.push(device)
+          saveDevices()
+          log(`[auth] 已批准设备：${device.name}（${device.ip || '—'}）`)
+          sendJson(res, 200, { ok: true, device: { id: device.id, name: device.name, approvedAt: device.approvedAt } })
+          return
+        }
+        if (sub === 'reject') {
+          const code = String(body.code ?? '').trim()
+          const id = String(body.id ?? '').trim()
+          let item = null
+          if (code) item = findPendingByCode(code)
+          else if (id) item = findPending(id) || findPendingByCode(id)
+          if (!item) { sendJson(res, 404, { ok: false, error: '找不到这条申请' }); return }
+          pending = pending.filter((d) => d.id !== item.id)
+          saveDevices()
+          sendJson(res, 200, { ok: true })
+          return
+        }
+        if (sub === 'revoke') {
+          const id = String(body.id ?? '').trim()
+          const device = findDevice(id)
+          if (!device) { sendJson(res, 404, { ok: false, error: '找不到这个设备' }); return }
+          devices = devices.filter((d) => d.id !== id)
+          saveDevices()
+          log(`[auth] 已吊销设备：${device.name || id}`)
+          sendJson(res, 200, { ok: true })
+          return
+        }
+        sendJson(res, 404, { ok: false, error: 'unknown devices action' })
+      })()
+      return true
+    }
+
+    /* ------------------------------ 登录 / 登出 / 改口令 */
     if (action === 'login') {
       if (req.method !== 'POST') { sendJson(res, 405, { ok: false, error: 'POST only' }); return true }
       void (async () => {
@@ -397,13 +861,28 @@ button:disabled{opacity:.6;cursor:default}
           return
         }
         const given = String(body.password ?? '').trim()
+        const input = validDeviceInput(body)
+        // 先验设备：没授权的设备，口令对了也进不来
+        const device = input ? findDevice(input.deviceId) : null
+        const deviceOk = Boolean(device && input && device.keyHash === input.keyHash)
+        if (!deviceOk) {
+          if (enabled) noteFail(req)
+          sendJson(res, 403, {
+            ok: false, needDeviceApproval: true,
+            error: '这台设备还没有授权：请先在本地批准（本机打开 /devices，或通过飞书让助手批准），授权后再输入口令',
+          })
+          return
+        }
         if (!enabled || given === '' || !safeEqual(given, state.password)) {
           if (enabled) noteFail(req)
           sendJson(res, 401, { ok: false, error: enabled ? '口令不对' : '未启用鉴权' })
           return
         }
         clearFails(req)
-        const cookie = sign(Date.now() + SESSION_MS)
+        device.lastSeenAt = Date.now()
+        device.lastIp = remoteAddr(req).replace(/^::ffff:/, '')
+        saveDevices()
+        const cookie = sign(Date.now() + SESSION_MS, device.id, device.keyHash)
         sendJson(res, 200, { ok: true }, { 'set-cookie': cookieHeader(req, cookie, Math.floor(SESSION_MS / 1000)) })
       })()
       return true
@@ -439,7 +918,7 @@ button:disabled{opacity:.6;cursor:default}
         state = {
           ...state,
           password: next,
-          secret: crypto.randomBytes(32).toString('hex'),   // 换口令 → 旧会话全部失效
+          secret: crypto.randomBytes(32).toString('hex'),   // 换口令 → 旧会话全部失效（设备授权保留）
           updatedAt: Date.now(),
         }
         try {
@@ -448,9 +927,14 @@ button:disabled{opacity:.6;cursor:default}
           sendJson(res, 500, { ok: false, error: `写不了口令文件：${error?.message || error}` })
           return
         }
-        // 给当前请求换上新会话 cookie，避免改完自己立刻被踢出去
-        const cookie = sign(Date.now() + SESSION_MS)
-        sendJson(res, 200, { ok: true }, { 'set-cookie': cookieHeader(req, cookie, Math.floor(SESSION_MS / 1000)) })
+        // 给当前请求换上新会话 cookie，避免改完自己立刻被踢出去（带当前设备信息）
+        const cur = currentDevice(req)
+        const headers = {}
+        if (cur) {
+          const cookie = sign(Date.now() + SESSION_MS, cur.id, cur.keyHash)
+          headers['set-cookie'] = cookieHeader(req, cookie, Math.floor(SESSION_MS / 1000))
+        }
+        sendJson(res, 200, { ok: true }, headers)
       })()
       return true
     }
@@ -459,5 +943,5 @@ button:disabled{opacity:.6;cursor:default}
     return true
   }
 
-  return { enabled, file, allow, handle, isAuthed, isLoopbackCall }
+  return { enabled, file, devicesFile, allow, handle, isAuthed, isLoopbackCall }
 }

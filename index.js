@@ -1378,6 +1378,12 @@ export function collectTurnArtifacts(cwd, sinceMs, limit = 10, touched = []) {
   for (const filePath of Array.isArray(touched) ? touched : []) {
     if (!filePath || seen.has(filePath)) continue
     seen.add(filePath)
+    // 2027-01-01：touched 也要过和扫描循环同一道噪音/敏感闸。以前这里漏了 → 席位每轮顺手
+    // 更新自己的当前态台账（LEDGER.md）就被当「本轮产物」发给客户端，用户明确说不要。
+    const base = path.basename(filePath)
+    if (isNoiseArtifactFile(base) || isDeniedName(base)) continue
+    const parts = filePath.split(/[\\/]+/).filter(Boolean)
+    if (parts.slice(0, -1).some((segment) => isNoiseArtifactDir(segment) || isDeniedSegment(segment))) continue
     try {
       const stat = fs.statSync(filePath)
       if (!stat.isFile() || stat.size === 0) continue

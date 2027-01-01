@@ -168,9 +168,10 @@
       if (mode === 'menu') {
         body = h(React.Fragment, null,
           h('h2', null, '访问保护'),
-          h('p', null, '派塔台现在会在局域网内要求输入访问口令（本机 127.0.0.1 免登录）。口令自动生成并保存在服务端的数据目录（data/ai-panel-auth.json），改口令后其它已登录设备会被要求重新登录。'),
+          h('p', null, '派塔台现在要求「先授权设备、再输访问口令」（本机 127.0.0.1 免登录免授权）。新设备第一次访问要先在本地批准：本机打开 /devices，或通过飞书让助手批准；没授权的设备即使知道口令也进不来。口令自动生成并保存在服务端数据目录（data/ai-panel-auth.json），改口令后其它已登录设备会被要求重新登录（设备授权保留）。'),
           h('div', { className: 'pt-auth-row' },
             h('button', { type: 'button', className: 'pt-auth-btn', onClick: close }, '关闭'),
+            info.loopback ? h('a', { className: 'pt-auth-btn', href: '/devices', target: '_blank', rel: 'noopener' }, '设备授权管理') : null,
             h('button', { type: 'button', className: 'pt-auth-btn', disabled: !info.loopback && !info.authed, onClick: function () { setMsg(''); setMode('change'); } }, '改访问口令'),
             info.loopback && info.enabled ? null : h('button', { type: 'button', className: 'pt-auth-btn pri', disabled: busy, onClick: doLogout }, '退出登录')));
       } else if (mode === 'change') {

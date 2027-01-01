@@ -4163,7 +4163,9 @@ function menuIcon(name) {
         const out = [];
         const seen = new Set();
         for (const filePath of [...(Array.isArray(delivered) ? delivered : []), ...collectArtifactPaths(text || '')]) {
-          if (typeof filePath === 'string' && filePath && !seen.has(filePath)) { seen.add(filePath); out.push(filePath); }
+          // 2027-01-01：正文里写出的绝对路径同样过噪音闸 —— 席位每轮结尾会写台账文件名（LEDGER.md），
+          // 不能因为提到就被画成「交付物卡片」（用户明确说台账不是产物）。
+          if (typeof filePath === 'string' && filePath && !isNoiseTurnArtifact(filePath) && !seen.has(filePath)) { seen.add(filePath); out.push(filePath); }
         }
         return out.slice(0, 12);
       }, [text, delivered]);
@@ -4186,7 +4188,7 @@ function menuIcon(name) {
      * 旧消息里已存下的 artifacts 再做一次同样的过滤，让被淹过的会话也恢复可读。
      */
     const TURN_ART_NOISE_DIR = /^(?:node_modules|\.git|\.hg|\.svn|\.venv|venv|__pycache__|\.next|\.nuxt|\.cache|\.pnpm-store|\.npm|\.yarn|dist|build|coverage|\.idea|\.vscode|tmp|logs?|cache|state|states|sessions?|history|backups?|tracking|\.story|追踪|追蹤)$/i;
-    const TURN_ART_NOISE_NAME = /^(?:tracking\b|_?tracking[-_]|writer_prompt\b|prompt[-_]|\.)/i;
+    const TURN_ART_NOISE_NAME = /^(?:tracking\b|_?tracking[-_]|writer_prompt\b|prompt[-_]|ledger(?:[._-]?(?:md|markdown))?$|台账|\.)/i;
     const TURN_ART_NOISE_EXT = /\.(?:bak|tmp|temp|log|lock|swp|swo|orig|rej)$/i;
     function isNoiseTurnArtifact(filePath) {
       const parts = String(filePath || '').split(/[\\/]+/).filter(Boolean);
@@ -4324,7 +4326,7 @@ function menuIcon(name) {
         for (const message of messages || []) {
           if (message.role !== 'assistant') continue;
           for (const filePath of [...collectDeliveredPaths(message.text || ''), ...collectArtifactPaths(message.text || '')]) {
-            if (!seen.has(filePath)) { seen.add(filePath); out.push(filePath); }
+            if (!isNoiseTurnArtifact(filePath) && !seen.has(filePath)) { seen.add(filePath); out.push(filePath); }
           }
         }
         return out.slice(0, 40);
