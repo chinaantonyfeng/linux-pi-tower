@@ -8585,6 +8585,7 @@ function menuIcon(name) {
       const fmt = (ms) => { if (!ms) return '—'; try { return new Date(ms).toLocaleString('zh-CN', { hour12: false }); } catch { return String(ms); } };
       const devices = data?.devices ?? [];
       const pending = data?.pending ?? [];
+      const lanDenied = data && data.lan === false;
 
       const head = h('div', null,
         h('h1', null, '设备授权'),
@@ -8630,6 +8631,15 @@ function menuIcon(name) {
             h('div', { className: 'ax-acts' },
               h('button', { type: 'button', className: 'btn danger', disabled: busy === 'revoke:' + item.id,
                 onClick: () => act('revoke', { id: item.id }, '已吊销 ' + (item.name || '设备') + '，它现在进不来了') }, busy === 'revoke:' + item.id ? '吊销中…' : '吊销')))));
+
+      if (lanDenied) {
+        return h('div', { className: 'ap-auth' },
+          h('style', null, AUTH_PANEL_CSS),
+          h('div', { className: 'ax-wrap' },
+            h('h1', null, '设备授权'),
+            h('div', { className: 'ax-card' },
+              h('p', { className: 'ax-hint', style: { margin: 0 } }, '设备授权只能在内网（或本机）操作，外网访问此页不能授权。'))));
+      }
 
       return h('div', { className: 'ap-auth' },
         h('style', null, AUTH_PANEL_CSS),

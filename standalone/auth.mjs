@@ -768,8 +768,24 @@ button.small{width:auto;height:32px;margin-top:0;padding:0 12px;font-size:12px;b
       return true
     }
     if (pathname === '/devices') {
+      // 外网不报 403，只给一句话：此页只能内网/本机授权
       if (!isLanCall(req)) {
-        sendHtml(res, 403, '<!doctype html><meta charset="utf-8"><title>仅内网</title><body style="background:#141415;color:#ededed;font-family:system-ui;padding:40px">设备授权只能在局域网内打开（本机 127.0.0.1 或内网地址）。外网访问请先连上内网（或由内网的人批准）。</body>')
+        sendHtml(res, 200, `<!doctype html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#141415">
+<title>设备授权 · Linux PI TOWER</title>
+<style>${PAGE_STYLE}</style>
+</head>
+<body>
+<div class="card">
+  <div class="brand"><img src="/standalone/icon-192.png" alt=""><h1>Linux PI TOWER · 设备授权</h1></div>
+  <p class="sub" style="margin-bottom:0">设备授权只能在内网（或本机）操作，外网访问此页不能授权。</p>
+</div>
+</body>
+</html>`)
         return true
       }
       sendHtml(res, 200, devicesPage())
@@ -873,7 +889,12 @@ button.small{width:auto;height:32px;margin-top:0;padding:0 12px;font-size:12px;b
       const lan = isLanCall(req)
       const authed = isAuthed(req)
       if (!lan) {
-        sendJson(res, 403, { ok: false, error: '设备授权只能在局域网内操作（本机 127.0.0.1 或内网地址）' })
+        // 外网不报 403：列表返回空名单 + lan:false，改/删操作回一句不能授权
+        if (action === 'devices') {
+          sendJson(res, 200, { ok: true, lan: false, authed, devices: [], pending: [], message: '设备授权只能在内网（或本机）操作，外网访问此页不能授权。' })
+        } else {
+          sendJson(res, 200, { ok: false, error: '设备授权只能在内网（或本机）操作，外网访问此页不能授权。' })
+        }
         return true
       }
       if (action === 'devices') {
