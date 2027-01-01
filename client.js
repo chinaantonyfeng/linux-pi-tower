@@ -5565,6 +5565,27 @@ function menuIcon(name) {
         if (node && stickRef.current) node.scrollTop = node.scrollHeight;
       }, [messages]);
 
+      // ★ 2027-01-02：切会话 / 从「总览」回到对话 / 切回终端时，.ap-body 刚显示出来
+      //   （之前 display:none 或还没挂载），[messages] 那次 effect 跑的时候 scrollHeight
+      //   还是 0，于是停在顶部、要手动拉到最底。这里在布局稳定后补一次：新打开的会话
+      //   默认就停在最底部；正在往上翻看旧消息（stickRef=false）时不抢位置。
+      React.useEffect(() => {
+        if (showHome || showTerm) return undefined;
+        stickRef.current = true;
+        const toBottom = () => {
+          const node = scrollRef.current;
+          if (node && stickRef.current) node.scrollTop = node.scrollHeight;
+        };
+        toBottom();
+        const raf = typeof requestAnimationFrame === 'function' ? requestAnimationFrame(toBottom) : null;
+        const t1 = setTimeout(toBottom, 120);
+        const t2 = setTimeout(toBottom, 450);
+        return () => {
+          if (raf && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(raf);
+          clearTimeout(t1); clearTimeout(t2);
+        };
+      }, [activeKey, showHome, showTerm]);
+
       // 右侧「提问刻度」（用户要求）：一列横杠，每根代表他的一次提问，点一下跳过去。
       const userTurns = React.useMemo(
         () => messages
