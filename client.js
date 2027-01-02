@@ -3402,6 +3402,9 @@ function menuIcon(name) {
   .ap-bubble.is-user{max-width:100%}
   .ap-plus{width:min(300px,calc(100vw - 16px))}
   .ap-mp{width:min(340px,calc(100vw - 16px))}
+  .ap-mp,.ap-mp-list{overscroll-behavior:contain;-webkit-overflow-scrolling:touch}
+  .ap-mp-list{touch-action:pan-y}
+  .ap-mp-input,.ap-cmdk-input,.ap-history-search input{font-size:16px}
   /* 输入框工具栏：手机上一行放下（＋ / 模型 / 权限 / 发送），不再挤成两行；隐藏占位的 note 与换行提示 */
   .ap-toolbar{flex-wrap:nowrap;gap:4px;padding:2px 4px 4px}
   .ap-tool{flex:0 0 auto;width:30px;height:30px}
@@ -3764,9 +3767,12 @@ function menuIcon(name) {
       // ★ 2026-12-30 统帅反馈：刷新后按钮已显示「思考 high」，点开滑块却停在「跟随 CLI」。
       //   滑块要显示的是「当前生效的思考深度」—— 本轮临时值没设时要回落到席位默认
       //   （defaultThinking），与发送时的取值优先级一致（thinking || defaultThinking）。
-      const effectiveThinking = levels.includes(thinking)
+      // ★ 2027-01-02 统帅反馈：选好模型 + 思考 high，点「设为默认」滑块跳回「跟随 CLI」。
+      //   根因：levels 第一档是空串 ''，levels.includes(thinking) 在 thinking='' 时也成立，
+      //   于是直接取 '' 而回不到 defaultThinking。空串必须当成「没设」，才回落到席位默认。
+      const effectiveThinking = (thinking && levels.includes(thinking))
         ? thinking
-        : (levels.includes(defaultThinking) ? defaultThinking : '');
+        : ((defaultThinking && levels.includes(defaultThinking)) ? defaultThinking : '');
       const currentLevel = effectiveThinking;
       const idx = Math.max(0, levels.indexOf(currentLevel));
       const labelOf = (v) => (v === '' ? '跟随 CLI' : v);
@@ -5065,6 +5071,10 @@ function menuIcon(name) {
       const streamsByThread = React.useRef(new Map());
       // ★ v1.4 断线续传：每条线程已经挂上的 turnId（刷新页面后接回那一轮用）。
       const attachedTurnByThread = React.useRef(new Map());
+      // ★ 2027-01-02：seq 去重表必须是 ref —— 原来写成组件体内的普通 Map，每次重渲染都
+      //   新建一张，等于没有去重（重连补发同一条 text 会追加第二遍）。每轮在 send() 开头
+      //   按线程清空（服务端每轮的 seq 从 1 重新数）。
+      const appliedSeqByThread = React.useRef(new Map());
       // ★ 2026-12-20：用户点「停止」后，finally 里不要再把排队中的下一条自动发出去。
       const stoppedThreads = React.useRef(new Set());
       const [showHistory, setShowHistory] = React.useState(false);
@@ -5474,7 +5484,7 @@ function menuIcon(name) {
       React.useEffect(() => {
         if (!runKeys.length) return undefined;
         let alive = true;
-        const timer = setInterval(async () => {
+        const syncRuns = async () => {
           if (!STORES[cli].get().busy) return;
           try {
             const res = await fetchTimeout(`/dsh-ai-panel/models?cli=${cli}`, {}, 10000);
@@ -5513,7 +5523,7 @@ function menuIcon(name) {
               let lastAnswer = null;
               if ((cli === 'claude' || cli === 'codex') && sid) {
                 try {
-                  const sres = await fetchTimeout(`/dsh-ai-panel/session?cli=${cli}&id=${encodeURIComponent(sid)}`, {}, 10000);
+                  const sres = await fetchTimeout(`/dsh-ai-panel/session?cli=${cli}&id=${encodeURIComponent(sid)}`, {}, 20000);
                   const sdata = await sres.json();
                   if (sdata && sdata.ok) {
                     lastAnswer = [...(sdata.messages || [])].reverse()
@@ -5555,8 +5565,20 @@ function menuIcon(name) {
               store.set({ runs: nextRuns, runningThread: keys[0] || null });
             }
           } catch { /* 服务端没应答就下轮再问 */ }
-        }, 4000);
-        return () => { alive = false; clearInterval(timer); };
+        };
+        const timer = setInterval(() => { void syncRuns(); }, 4000);
+        // ★ 2027-01-02 手机切后台再回来「卡住」：系统会把 SSE 挂起（reader 不返回、
+        //   也不报错），流还留在 streamsByThread 里 ⇒ 4 秒轮询一直跳过这一轮，界面
+        //   停在「运行中」。回到前台时丢掉挂死的流引用并立刻同步一次：服务端还在跑
+        //   就重新挂回（chat-stream），已经跑完就走「补答复」分支。
+        const onVis = () => {
+          if (document.hidden) return;
+          streamsByThread.current.clear();
+          attachedTurnByThread.current.clear();
+          void syncRuns();
+        };
+        document.addEventListener('visibilitychange', onVis);
+        return () => { alive = false; clearInterval(timer); document.removeEventListener('visibilitychange', onVis); };
       }, [runKeys.join(','), cli]);
 
       // Only follow new output when the reader is already at the bottom.
@@ -5704,7 +5726,6 @@ function menuIcon(name) {
       //   没有任何去重；重连/挂回撞上同一条 text 事件就会把整段答复追加第二遍
       //   （实测 02:19、02:29 两条答复都是 A + "\n\n" + A 的翻倍文本）。
       //   去重表按会话线程记，只留最近 4000 个 seq。
-      const appliedSeqByThread = new Map();
       /** ★ 2026-12-31：一条会话的回合结束/被停时，只摘掉它自己的 run 槽。 */
       const clearRun = (threadKey) => {
         const cur = STORES[cli].get();
@@ -5717,8 +5738,8 @@ function menuIcon(name) {
         if (!event || typeof event !== 'object') return false;
         if (event.kind === 'turn') return false;
         if (Number.isFinite(event.seq)) {
-          let seen = appliedSeqByThread.get(threadKey);
-          if (!seen) { seen = new Set(); appliedSeqByThread.set(threadKey, seen); }
+          let seen = appliedSeqByThread.current.get(threadKey);
+          if (!seen) { seen = new Set(); appliedSeqByThread.current.set(threadKey, seen); }
           if (seen.has(event.seq)) return false;
           seen.add(event.seq);
           if (seen.size > 4000) seen.clear();
@@ -6127,6 +6148,7 @@ function menuIcon(name) {
           .map((message) => ({ role: message.role, text: message.text }));
         const sessionId = thread.sessionId;
         stoppedThreads.current.delete(thread.key);
+        appliedSeqByThread.current.delete(thread.key); // 新的一轮：服务端 seq 从 1 重新数
         store.set({
           ...(override ? {} : { input: '' }),
           runs: { ...(store.get().runs || {}), [thread.key]: { startedAt: Date.now(), turnId: null } },
@@ -7902,7 +7924,7 @@ function menuIcon(name) {
       kimi: { name: 'Kimi Code', role: '长上下文', rgb: '251,146,60' },
       mcode: { name: 'MiniMax Code', role: 'MiniMax 官方直连', rgb: '34,211,238' },
     };
-    const HUB_AGENT_KEY = { '智脑16号': 'claude', '智脑18号': 'codex', '智脑20号': 'pi', '智脑21号': 'opencode', '智脑22号': 'kimi' };
+    const HUB_AGENT_KEY = { claude: 'claude', codex: 'codex', pi: 'pi', opencode: 'opencode', kimi: 'kimi' };
 
     const HUB_ICO_PATHS = {
       overview: ['M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z'],
